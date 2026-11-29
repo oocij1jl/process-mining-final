@@ -102,7 +102,7 @@ describe('Order Processing CSV through the UI ingestion path (general log, no Fe
 
   test('KPIs, exact-equality target, findings on the same Metric objects; no Festival KPI on a general log', () => {
     const metrics = engine.getKPIs(traces, kpiContext(traces, 'default', 60));
-    expect(metrics.map((m) => [m.id, m.value])).toEqual([['case_elapsed_mean', 9], ['resource_utilization', null], ['resource_out_of_shift_minutes', null]]);
+    expect(metrics.map((m) => [m.id, m.value])).toEqual([['case_elapsed_mean', 9], ['resource_utilization', null], ['resource_out_of_shift_minutes', null], ['rework_case_rate', 0]]);
     expect(metrics.some((m) => m.id.startsWith('audience_') || m.id.startsWith('stage_') || m.id.startsWith('equipment_'))).toBe(false);
     expect(metrics[1]!.reason).toBeTruthy();
     const equal: Target = { metricId: 'case_elapsed_mean', value: 9, unit: 'min', direction: 'max' };
@@ -214,7 +214,7 @@ describe('Festival-only rules never touch a general log', () => {
   test('adapters off: no audience time-order warning and no Festival KPI, even with process_type=audience', () => {
     const { validation, traces } = load(text, mapping);
     expect(validation.issues.filter((i) => i.code === 'audience_event_before_arrival')).toEqual([]);
-    expect(engine.getKPIs(traces, kpiContext(traces, 'audience', 60)).map((m) => m.id)).toEqual(['case_elapsed_mean', 'resource_utilization', 'resource_out_of_shift_minutes']);
+    expect(engine.getKPIs(traces, kpiContext(traces, 'audience', 60)).map((m) => m.id)).toEqual(['case_elapsed_mean', 'resource_utilization', 'resource_out_of_shift_minutes', 'rework_case_rate']);
   });
 
   test('adapters on with required process_type and mapped festival_id: rows 0–2 warned and excluded from outcome KPIs', () => {

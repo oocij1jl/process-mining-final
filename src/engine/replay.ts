@@ -1,6 +1,7 @@
 import type { EventRow, Trace } from '../contracts';
 import type {
-  CompletionDefinition, EventEvidenceRef, LifecycleIntervalEvidence, ReplayEvent, ReplayFrame, ReplayIndex, ReplayQuery,
+  CompletionDefinition, EventEvidenceRef, EventWindow, LifecycleIntervalEvidence, ReplayEvent, ReplayFrame,
+  ReplayIndex, ReplayPlaybackPosition, ReplayQuery,
 } from '../v03-contracts';
 import { completionActivities, completionMarker } from './completion';
 import { observationWindow, validateWindow, validInstant } from './time';
@@ -47,11 +48,29 @@ function lastObserved(events: readonly ReplayEvent[], cursorMs: number): number 
   return left - 1;
 }
 
-export function getReplayFrame(index: ReplayIndex, { window, cursorMs, variantIds }: ReplayQuery): ReplayFrame {
+function validateReplayCursor(window: EventWindow, cursorMs: number) {
   validateWindow(window);
   if (!validInstant(cursorMs) || cursorMs < window.startMs || cursorMs >= window.endMs) {
     throw new RangeError('The replay cursor must be inside the replay window.');
   }
+}
+
+/** Advance from a fixed anchor using cumulative wall-clock milliseconds at the current speed. */
+export function advanceReplayCursor(
+  window: EventWindow, anchorMs: number, elapsedMs: number, speedMinutesPerSecond: number,
+): ReplayPlaybackPosition {
+  validateReplayCursor(window, anchorMs);
+  if (!Number.isFinite(elapsedMs) || elapsedMs < 0 || !Number.isFinite(speedMinutesPerSecond) || speedMinutesPerSecond <= 0) {
+    throw new RangeError('Replay requires nonnegative elapsed milliseconds and a positive speed in minutes per second.');
+  }
+  const lastMs = window.endMs - 1;
+  const advanceMs = Math.floor(elapsedMs * speedMinutesPerSecond * 60);
+  const cursorMs = Math.min(lastMs, anchorMs + advanceMs);
+  return { cursorMs, ended: cursorMs === lastMs };
+}
+
+export function getReplayFrame(index: ReplayIndex, { window, cursorMs, variantIds }: ReplayQuery): ReplayFrame {
+  validateReplayCursor(window, cursorMs);
   const ids = variantIds === undefined ? null : new Set(variantIds);
   if (ids?.size) {
     const known = new Set(index.cases.map(item => item.variantId));

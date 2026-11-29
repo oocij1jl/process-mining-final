@@ -309,7 +309,9 @@ describe('Independent Phase 1 review cases', () => {
     const result = findings(traces, [
       { metricId: 'stage_on_time_rate', direction: 'min', unit: '%', value: 80 },
     ], metrics);
-    expect(result).toMatchObject([{ metricId: 'stage_on_time_rate', value: 0, n: 1, caseKeys: [key('Late', 'stage')] }]);
+    expect(result.filter(finding => finding.rule === 'target_min')).toMatchObject([
+      { metricId: 'stage_on_time_rate', value: 0, n: 1, caseKeys: [key('Late', 'stage')] },
+    ]);
   });
 
   test('Q19 uses completed-instance evidence while keeping raw graph evidence complete', () => {
@@ -437,7 +439,7 @@ test('minimum rate evidence excludes successes and unknowns while maximum eviden
   const output = findings(traces, [
     { metricId: 'stage_on_time_rate', value: 90, unit: '%', direction: 'min' },
     { metricId: 'stage_recheck_rate', value: 5, unit: '%', direction: 'max' },
-  ], metrics).filter(finding => finding.metricId.startsWith('stage_'));
+  ], metrics).filter(finding => finding.rule === 'target_min' || finding.rule === 'target_max');
   expect(output).toMatchObject([
     { metricId: 'stage_on_time_rate', n: 2, eligible: 3, caseKeys: [key('Late', 'stage')] },
     { metricId: 'stage_recheck_rate', n: 3, eligible: 3, caseKeys: [key('Late', 'stage')] },
@@ -458,7 +460,7 @@ test('Audience timing is opt-in, and missing markers differ from contradictory o
   expect(requiredProcessOnly.issues).toEqual([]);
   const genericKPIs = engine.getKPIs(engine.groupCases(generic.events), { processKey: 'audience' });
   expect(genericKPIs.map(item => item.id))
-    .toEqual(['case_elapsed_mean', 'resource_utilization', 'resource_out_of_shift_minutes']);
+    .toEqual(['case_elapsed_mean', 'resource_utilization', 'resource_out_of_shift_minutes', 'rework_case_rate']);
   expect(findings(engine.groupCases(generic.events), [], genericKPIs).some(item => item.metricId.startsWith('audience_')))
     .toBe(false);
 

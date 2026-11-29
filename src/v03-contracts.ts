@@ -3,6 +3,8 @@ import type {
   Edge,
   FestivalKPIConfig,
   GateInput,
+  GateInputOptions,
+  GateInputSelection,
   ImportOptions,
   Issue,
   Lifecycle,
@@ -58,6 +60,27 @@ export interface EventEvidenceRef {
   caseKey: CaseKey;
   timestampMs: number;
   sourceOrder: number;
+}
+
+export interface HandoffEndpoint extends EventEvidenceRef {
+  activity: string;
+  resourceKey: string;
+  resourceLabel: string | null;
+  resourceId: string | null;
+}
+
+export interface RoleHandoff extends Edge {
+  kind: 'within_role' | 'cross_role';
+  observations: { from: HandoffEndpoint; to: HandoffEndpoint }[];
+}
+
+export interface RoleHandoffAnalysis {
+  roles: string[];
+  handoffs: RoleHandoff[];
+  withinRoleCount: number;
+  crossRoleCount: number;
+  /** Eligible resource handoffs lacking an explicit role on at least one endpoint. */
+  unclassifiedCount: number;
 }
 
 export interface FestivalReadinessLink {
@@ -212,6 +235,50 @@ export interface QueueComparison {
   staffingDelta: number | null;
 }
 
+export interface AudienceDay {
+  /** Civil date (YYYY-MM-DD) in the provided dataset time zone. */
+  date: string;
+  /** First through last valid event on this date, with an exclusive end. */
+  observationWindow: EventWindow;
+  attemptCount: number;
+  attemptCaseKeys: CaseKey[];
+  completedCount: number;
+  completedCaseKeys: CaseKey[];
+  /** Dense civil-hour labels within the observed local hour span, including zero counts. */
+  completionHours: { hour: number; count: number; caseKeys: CaseKey[] }[];
+  peakHourlyCompletedCount: number;
+}
+
+export interface AudienceDayAnalysis {
+  timeZone: string;
+  days: AudienceDay[];
+  missingArrivalCaseKeys: CaseKey[];
+}
+
+export interface AudienceGateOptions {
+  /** Omit for the existing continuous model over all selected cases. */
+  day?: { date: string; timeZone: string };
+  service: GateInputOptions;
+  baselineGates: number;
+  candidateGates: number;
+  assumeOneQualifiedWorkerPerGate: boolean;
+}
+
+export interface AudienceGateComparison {
+  day: NonNullable<AudienceGateOptions['day']> | null;
+  selection: GateInputSelection;
+  observedWait: {
+    definition: string;
+    n: number;
+    caseKeys: CaseKey[];
+    meanWaitMin: number | null;
+    p95WaitMin: number | null;
+    maxWaitMin: number | null;
+  };
+  /** Null when no selected case supplies valid model inputs. */
+  comparison: QueueComparison | null;
+}
+
 export interface CaseThroughputOptions {
   buckets: TimeBucketOptions;
   completion?: CompletionDefinition;
@@ -327,6 +394,11 @@ export interface ReplayQuery {
   variantIds?: readonly Variant['id'][];
 }
 
+export interface ReplayPlaybackPosition {
+  cursorMs: number;
+  ended: boolean;
+}
+
 export interface ReplayCaseState {
   caseKey: CaseKey;
   state: 'active' | 'latest_observation' | 'last_observation' | 'completed';
@@ -402,6 +474,8 @@ export interface V03EngineApi {
   getPatternEvidence(traces: readonly Trace[]): PatternAnalysis;
   buildReplayIndex(traces: readonly Trace[], completion?: CompletionDefinition): ReplayIndex;
   getReplayFrame(index: ReplayIndex, query: ReplayQuery): ReplayFrame;
+  getAudienceDays(traces: readonly Trace[], timeZone: string): AudienceDayAnalysis;
+  compareAudienceGates(traces: readonly Trace[], options: AudienceGateOptions): AudienceGateComparison;
   getBpmnComparison(
     traces: readonly Trace[],
     reference: BpmnReference,

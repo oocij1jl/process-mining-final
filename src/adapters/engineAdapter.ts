@@ -70,6 +70,8 @@ export const V03_FUNCTIONS: readonly V03FunctionName[] = [
   'getPatternEvidence',
   'buildReplayIndex',
   'getReplayFrame',
+  'getAudienceDays',
+  'compareAudienceGates',
   'getBpmnComparison',
 ];
 

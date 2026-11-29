@@ -1,4 +1,4 @@
-import type { CaseThroughputOptions, HandoffActivityPair, TransitionPerformanceCoverage } from './v03-contracts';
+import type { CaseThroughputOptions, HandoffActivityPair, RoleHandoffAnalysis, TransitionPerformanceCoverage } from './v03-contracts';
 
 export type ProcessKey = string;
 export type CaseKey = string;
@@ -213,6 +213,8 @@ export interface ResourceAnalysis {
   totalRawEvents: number;
   knownInstances: number;
   totalInstances: number;
+  /** Present when at least one resource handoff has roles on both endpoints. */
+  roleHandoffs?: RoleHandoffAnalysis;
 }
 
 export interface FindingAnalysis {
@@ -228,7 +230,7 @@ export interface FindingAnalysis {
   };
 }
 
-export type FindingRule = 'slow_transition' | 'rework' | 'workload' | 'audience_queue' | 'target_max' | 'target_min';
+export type FindingRule = 'slow_transition' | 'rework' | 'stage_readiness' | 'workload' | 'audience_queue' | 'target_max' | 'target_min';
 
 export interface Finding {
   id: string;
@@ -246,6 +248,8 @@ export interface Finding {
   rule?: FindingRule;
   definition?: string;
   evidenceKind?: 'problem_cases' | 'metric_contributors' | 'unavailable';
+  /** Present on findings generated for a configured target. Values retain calculation precision. */
+  target?: Pick<Target, 'direction' | 'unit' | 'value'>;
 }
 
 export interface Target {

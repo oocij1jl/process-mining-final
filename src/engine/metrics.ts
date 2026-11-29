@@ -1,4 +1,5 @@
 import type { CaseKey, Finding, Metric, Target, Trace } from '../contracts';
+import { hasRepeatedActivity } from './traces';
 
 interface Observation {
   caseKey: CaseKey;
@@ -48,4 +49,13 @@ export function caseMetric(
       : { min: null, max: null },
     ...(n ? {} : { reason }),
   };
+}
+
+export function repeatedActivityMetric(traces: readonly Trace[]): Metric {
+  return caseMetric(
+    'rework_case_rate', '%',
+    'Share of cases with a nonempty discovery sequence that record the same activity more than once, including nonadjacent repeats.',
+    'No cases have a discovery sequence.', traces, 'rate',
+    trace => trace.sequence.length ? Number(hasRepeatedActivity(trace)) : undefined,
+  );
 }

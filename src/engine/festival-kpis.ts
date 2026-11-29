@@ -52,7 +52,8 @@ function stageKPIs(traces: readonly Trace[], config: FestivalKPIConfig): Metric[
       trace => onTimeValue(measureStageReadiness(trace).onTime),
     ),
     caseMetric(
-      'stage_recheck_rate', '%', 'Cases with Technical Recheck or repeated configured checks among discovered stage cases.',
+      'stage_recheck_rate', '%',
+      `Share of discovered Stage cases with a Technical Recheck occurrence or more than one occurrence of ${config.technicalCheckRepeatActivity ?? 'Technical Check'}.`,
       'No stage cases have a discovery sequence.', traces, 'rate',
       trace => trace.sequence.length ? Number(hasRework(trace, explicit, repeated)) : undefined,
     ),

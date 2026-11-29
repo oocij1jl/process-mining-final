@@ -1,13 +1,18 @@
 import type { Finding, FindingAnalysis, FindingRule, Target } from '../contracts';
 import { audienceQueueEvidence } from './audience';
 import { evaluateTargets } from './kpis';
-import { targetEvidence } from './metrics';
+import { caseMetric, repeatedActivityMetric, targetEvidence } from './metrics';
 import { resourceKeyForTrace } from './resource-identity';
-import { assertProcessScope, hasRework, hasRepeatedActivity } from './traces';
+import { assertProcessScope, hasRework } from './traces';
+
+const performanceMarkers = new Set(['Performance Start', 'Performance End']);
 
 export function getFindings(analysis: FindingAnalysis, targets: readonly Target[]): Finding[] {
   const { scope, traces, performance, resources, rework, metrics } = analysis;
   assertProcessScope(traces, scope.processKey);
+  const byId = new Map(metrics.map(metric => [metric.id, metric]));
+  // These Stage KPIs are only emitted by the engine with Festival rules enabled.
+  const festivalStage = scope.processKey === 'stage' && (byId.has('stage_on_time_rate') || byId.has('stage_recheck_rate'));
   const findings: Finding[] = [];
   function record(rule: FindingRule, evidence: Omit<Finding, 'id' | 'scope' | 'rule' | 'definition'> & { definition: string }) {
     const edge = evidence.edge ? [evidence.edge.from, evidence.edge.to] : null;
@@ -15,11 +20,36 @@ export function getFindings(analysis: FindingAnalysis, targets: readonly Target[
     findings.push({ id, scope, rule, ...evidence });
   }
 
+  if (festivalStage) {
+    const readiness = byId.get('stage_on_time_rate');
+    if (readiness && readiness.value !== null && readiness.n > 0) {
+      const lateCases = readiness.problemCaseKeys?.min;
+      record('stage_readiness', {
+        metricId: readiness.id, value: readiness.value, unit: readiness.unit, n: readiness.n, eligible: readiness.eligible,
+        definition: readiness.definition,
+        caseKeys: lateCases?.length ? lateCases : readiness.caseKeys,
+        evidenceKind: lateCases?.length ? 'problem_cases' : 'metric_contributors',
+        text: 'Stage on-time readiness compares recorded readiness with the scheduled start.',
+        proposal: 'Review the linked cases alongside preparation and equipment readiness evidence.',
+      });
+    }
+    const recheck = byId.get('stage_recheck_rate');
+    if (recheck && recheck.value !== null && recheck.caseKeys.length) {
+      record('rework', {
+        metricId: recheck.id, value: recheck.value, unit: recheck.unit, n: recheck.n, eligible: recheck.eligible,
+        caseKeys: recheck.caseKeys, definition: recheck.definition, evidenceKind: 'metric_contributors',
+        text: 'Stage cases record technical rechecks or repeat the configured technical check.',
+        proposal: 'Inspect the linked cases for the activities and conditions preceding each recheck.',
+      });
+    }
+  }
+
   for (const metricType of ['inter_event', 'matched_gap'] as const) {
-    const gap = performance.gaps.filter(gap => gap.metricType === metricType && gap.to !== undefined && gap.n > 0)
+    const gap = performance.gaps.filter(gap => gap.metricType === metricType && gap.to !== undefined && gap.n > 0 &&
+      (!festivalStage || (!performanceMarkers.has(gap.from) && !performanceMarkers.has(gap.to))))
       .sort((a, b) => b.meanMin - a.meanMin || b.n - a.n)[0];
     if (!gap || gap.to === undefined) continue;
-    const label = metricType === 'matched_gap' ? 'matched transition gap' : 'inter-event gap';
+    const label = metricType === 'matched_gap' ? 'matched wait gap' : 'inter-event gap';
     record('slow_transition', {
       metricId: metricType, value: gap.meanMin, unit: 'min', n: gap.n, caseKeys: gap.caseKeys,
       edge: { from: gap.from, to: gap.to },
@@ -27,27 +57,37 @@ export function getFindings(analysis: FindingAnalysis, targets: readonly Target[
         ? 'Mean nonnegative gap from completion to the next adjacent discovered event’s matched start, for this transition.'
         : 'Mean time between consecutive discovery events for this transition.',
       ...(gap.n < 3 ? { support: 'low' } : {}),
-      text: `${gap.from} → ${gap.to} has the largest mean ${label} in this selection.`,
-      proposal: 'Review the contributing cases for possible handover delays, queues or resource access constraints.',
+      text: `${gap.from} → ${gap.to} has the largest mean ${label} among ${festivalStage ? 'the selected preparation transitions' : 'the selected transitions'}.`,
+      proposal: 'Review the contributing timestamps and case context to investigate what the interval includes.',
     });
   }
 
-  const discovered = traces.filter(trace => trace.sequence.length);
-  const explicit = new Set(rework?.explicitActivities);
-  const repeated = new Set(rework?.repeatedActivities);
-  const reworkCases = discovered.filter(trace => rework ? hasRework(trace, explicit, repeated) : hasRepeatedActivity(trace))
-    .map(trace => trace.caseKey);
-  if (reworkCases.length) {
+  const genericRepeat = byId.get('rework_case_rate') ?? repeatedActivityMetric(traces);
+  if (genericRepeat.value !== null && genericRepeat.caseKeys.length) {
     record('rework', {
-      metricId: 'rework_case_rate', value: reworkCases.length / discovered.length * 100,
-      unit: '%', n: discovered.length, eligible: traces.length, caseKeys: reworkCases,
-      definition: rework
-        ? 'Percentage of discovered cases with a configured rework activity or a repeated configured check.'
-        : 'Percentage of cases with a nonempty discovery sequence that record any activity more than once.',
-      text: rework ? 'Cases show configured rework activities or repeat configured checks.'
-        : 'Cases record the same activity more than once.',
+      metricId: genericRepeat.id, value: genericRepeat.value, unit: genericRepeat.unit, n: genericRepeat.n,
+      eligible: genericRepeat.eligible, caseKeys: genericRepeat.caseKeys, definition: genericRepeat.definition,
+      text: 'Cases record the same activity more than once.',
       proposal: 'Inspect repeated activity evidence and determine whether the repeats are expected.',
     });
+  }
+
+  if (rework && !festivalStage) {
+    const explicit = new Set(rework.explicitActivities);
+    const repeated = new Set(rework.repeatedActivities);
+    const metric = caseMetric(
+      'configured_rework_case_rate', '%', 'Share of discovered cases with a configured rework activity or a repeated configured check.',
+      'No cases have a discovery sequence.', traces, 'rate',
+      trace => trace.sequence.length ? Number(hasRework(trace, explicit, repeated)) : undefined,
+    );
+    if (metric.value !== null && metric.caseKeys.length) {
+      record('rework', {
+        metricId: metric.id, value: metric.value, unit: metric.unit, n: metric.n, eligible: metric.eligible,
+        caseKeys: metric.caseKeys, definition: metric.definition,
+        text: 'Cases record a configured rework activity or repeat a configured check.',
+        proposal: 'Review the linked activities and the configured rework definition.',
+      });
+    }
   }
 
   const useInstances = resources.knownInstances > 0;
@@ -78,7 +118,6 @@ export function getFindings(analysis: FindingAnalysis, targets: readonly Target[
   if (audienceEvidence) record('audience_queue', audienceEvidence);
 
   const evaluations = evaluateTargets(metrics, targets);
-  const byId = new Map(metrics.map(metric => [metric.id, metric]));
   for (const [index, target] of targets.entries()) {
     if (evaluations[index].status !== 'breached') continue;
     const metric = byId.get(target.metricId);
@@ -87,7 +126,8 @@ export function getFindings(analysis: FindingAnalysis, targets: readonly Target[
       metricId: metric.id, value: metric.value, unit: metric.unit, n: metric.n, eligible: metric.eligible,
       definition: metric.definition,
       ...targetEvidence(metric, target.direction),
-      text: `${metric.id} measured ${metric.value} ${metric.unit} against a ${target.direction === 'max' ? 'maximum' : 'minimum'} target of ${target.value} ${target.unit}.`,
+      target: { direction: target.direction, value: target.value, unit: target.unit },
+      text: target.direction === 'max' ? 'The measurement exceeds the configured maximum.' : 'The measurement falls below the configured minimum.',
       proposal: 'Review the linked evidence and coverage for this aggregate target.',
     });
   }

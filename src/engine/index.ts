@@ -2,7 +2,7 @@ export { importXes } from './xes';
 export { validateAndNormalize } from './ingestion';
 export { getBpmnComparison } from './bpmn-comparison';
 export { scoreAutomation, estimateBenefit } from './automation';
-export { buildReplayIndex, getReplayFrame } from './replay';
+export { advanceReplayCursor, buildReplayIndex, getReplayFrame } from './replay';
 export { extractQueueInputs, compareQueues } from './generic-queue';
 export { getTransitionDrift } from './transition-drift';
 export { getPatternEvidence } from './patterns';
@@ -16,6 +16,7 @@ export { getFestivalReadinessLinks } from './festival-readiness';
 export { evaluateTargets, getKPIs } from './kpis';
 export { getFindings } from './findings';
 export { getGateInputs } from './audience';
+export { compareAudienceGates, getAudienceDays } from './audience-days';
 export { simulateGateQueue } from './queue';
 
 /** Kept for compatibility with the Phase 0 exports. */

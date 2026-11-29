@@ -54,7 +54,7 @@ test('Order Processing CSV works through the general core without Festival colum
   const scope = { datasetId: 'orders', processKey: 'default', analysisFilterFingerprint: 'all' };
   const metrics = engine.getKPIs(traces, scope);
   expect(metrics.map(metric => [metric.id, metric.value])).toEqual([
-    ['case_elapsed_mean', 9], ['resource_utilization', null], ['resource_out_of_shift_minutes', null],
+    ['case_elapsed_mean', 9], ['resource_utilization', null], ['resource_out_of_shift_minutes', null], ['rework_case_rate', 0],
   ]);
   const targets = [{ metricId: 'case_elapsed_mean', value: 8, direction: 'max', unit: 'min' }] as const;
   expect(engine.evaluateTargets(metrics, targets)).toEqual([{ metricId: 'case_elapsed_mean', status: 'breached' }]);

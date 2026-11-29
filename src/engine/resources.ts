@@ -1,4 +1,5 @@
-import type { CaseKey, ResourceAnalysis, ResourceSummary, Trace } from '../contracts';
+import type { CaseKey, EventRow, ResourceAnalysis, ResourceSummary, Trace } from '../contracts';
+import type { HandoffEndpoint, RoleHandoff } from '../v03-contracts';
 import { resourceKeyForTrace } from './resource-identity';
 import { assertProcessScope, matchLifecycle, MINUTE_MS } from './traces';
 
@@ -55,6 +56,14 @@ export function intersectMs(a: readonly Interval[], b: readonly Interval[]): num
   return total;
 }
 
+function handoffEndpoint(event: EventRow, resourceKey: string): HandoffEndpoint {
+  const { caseKey, activity, sourceOrder, timestampMs, resource, attrs } = event;
+  return {
+    caseKey, activity, sourceOrder, timestampMs, resourceKey,
+    resourceLabel: resource, resourceId: attrs.resource_id?.trim() || null,
+  };
+}
+
 export function getResourceAnalysis(traces: readonly Trace[]): ResourceAnalysis {
   assertProcessScope(traces);
   const resources = new Map<string, {
@@ -71,6 +80,11 @@ export function getResourceAnalysis(traces: readonly Trace[]): ResourceAnalysis 
     cases: Set<CaseKey>;
   }
   const handoffs = new Map<string, Evidence & { pairs: Map<string, Evidence> }>();
+  const roleHandoffs = new Map<string, Evidence & Pick<RoleHandoff, 'kind' | 'observations'>>();
+  const roles = new Set<string>();
+  let withinRoleCount = 0;
+  let crossRoleCount = 0;
+  let unclassifiedCount = 0;
   let knownRawEvents = 0;
   let totalRawEvents = 0;
   let knownInstances = 0;
@@ -104,7 +118,8 @@ export function getResourceAnalysis(traces: readonly Trace[]): ResourceAnalysis 
       summary.instances++;
       summary.activities.set(activity, (summary.activities.get(activity) ?? 0) + 1);
       if (index === 0) continue;
-      const from = resourceKey(sequence[index - 1]);
+      const previous = sequence[index - 1];
+      const from = resourceKey(previous);
       if (from === null || from === resource) continue;
       const key = JSON.stringify([from, resource]);
       const handoff = handoffs.get(key) ?? { from, to: resource, count: 0, cases: new Set(), pairs: new Map() };
@@ -112,12 +127,33 @@ export function getResourceAnalysis(traces: readonly Trace[]): ResourceAnalysis 
       handoff.cases.add(caseKey);
       handoffs.set(key, handoff);
 
-      const fromActivity = sequence[index - 1].activity;
+      const fromActivity = previous.activity;
       const pairKey = JSON.stringify([fromActivity, activity]);
       const pair = handoff.pairs.get(pairKey) ?? { from: fromActivity, to: activity, count: 0, cases: new Set() };
       pair.count++;
       pair.cases.add(caseKey);
       handoff.pairs.set(pairKey, pair);
+
+      const fromRole = previous.attrs.resource_role?.trim();
+      const toRole = event.attrs.resource_role?.trim();
+      if (!fromRole || !toRole) {
+        unclassifiedCount++;
+        continue;
+      }
+      const withinRole = fromRole === toRole;
+      if (withinRole) withinRoleCount++;
+      else crossRoleCount++;
+      roles.add(fromRole);
+      roles.add(toRole);
+      const roleKey = JSON.stringify([fromRole, toRole]);
+      const roleHandoff = roleHandoffs.get(roleKey) ?? {
+        from: fromRole, to: toRole, count: 0, cases: new Set(), observations: [],
+        kind: withinRole ? 'within_role' as const : 'cross_role' as const,
+      };
+      roleHandoff.count++;
+      roleHandoff.cases.add(caseKey);
+      roleHandoff.observations.push({ from: handoffEndpoint(previous, from), to: handoffEndpoint(event, resource) });
+      roleHandoffs.set(roleKey, roleHandoff);
     }
   }
 
@@ -140,6 +176,10 @@ export function getResourceAnalysis(traces: readonly Trace[]): ResourceAnalysis 
       ...handoff, caseKeys: [...cases],
       activityPairs: Array.from(pairs.values(), ({ cases: pairCases, ...pair }) => ({ ...pair, caseKeys: [...pairCases] })),
     })),
+    ...(roleHandoffs.size ? { roleHandoffs: {
+      roles: [...roles], withinRoleCount, crossRoleCount, unclassifiedCount,
+      handoffs: Array.from(roleHandoffs.values(), ({ cases, ...handoff }) => ({ ...handoff, caseKeys: [...cases] })),
+    } } : {}),
     knownRawEvents, totalRawEvents, knownInstances, totalInstances,
   };
 }

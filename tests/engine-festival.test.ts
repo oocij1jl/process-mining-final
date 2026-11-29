@@ -156,11 +156,12 @@ test('changed parsed data recomputes findings and generic input keeps unsupporte
   expect(first.findings[0]).toMatchObject({ value: 9 });
   expect(second.findings[0]).toMatchObject({ value: 19, scope: { analysisFilterFingerprint: 'second' } });
   expect(second.findings[1]).toMatchObject({ metricId: 'rework_case_rate', value: 100, caseKeys: [key('001')] });
-  expect(second.metrics.map(metric => metric.id)).toEqual(['case_elapsed_mean', 'resource_utilization', 'resource_out_of_shift_minutes']);
+  expect(second.findings[2]).toMatchObject({ metricId: 'configured_rework_case_rate', value: 100, caseKeys: [key('001')] });
+  expect(second.metrics.map(metric => metric.id)).toEqual(['case_elapsed_mean', 'resource_utilization', 'resource_out_of_shift_minutes', 'rework_case_rate']);
   expect(byId(second.metrics, 'resource_utilization')).toMatchObject({ value: null, reason: expect.any(String) });
   const emptyEquipment = engine.getKPIs([], { processKey: 'equipment', festival: {} });
   expect(emptyEquipment.map(metric => metric.id)).toEqual([
-    'case_elapsed_mean', 'resource_utilization', 'resource_out_of_shift_minutes',
+    'case_elapsed_mean', 'resource_utilization', 'resource_out_of_shift_minutes', 'rework_case_rate',
     'equipment_lead_time_mean', 'equipment_substitution_rate', 'equipment_inspection_rework_rate',
     'equipment_on_time_rate', 'equipment_unmatched_performance_count',
   ]);

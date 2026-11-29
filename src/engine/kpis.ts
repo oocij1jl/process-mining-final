@@ -1,7 +1,7 @@
 import type { KPIContext, Metric, Target, TargetEvaluation, Trace } from '../contracts';
 import { getCaseThroughput } from './history';
 import { festivalKPIs } from './festival-kpis';
-import { caseMetric, compareMeasured } from './metrics';
+import { caseMetric, compareMeasured, repeatedActivityMetric } from './metrics';
 import { resourceKeyForTrace } from './resource-identity';
 import { intersectMs, intervalMs, resourceIntervals, unionIntervals } from './resources';
 import type { Interval } from './resources';
@@ -85,6 +85,7 @@ export function getKPIs(traces: readonly Trace[], context: KPIContext): Metric[]
       'No cases in the current selection.', traces, 'mean', trace => trace.elapsedMin,
     ),
     ...shiftMetrics(traces, context),
+    repeatedActivityMetric(traces),
     ...festivalKPIs(traces, context),
     ...(context.caseThroughput ? [getCaseThroughput(traces, context.caseThroughput)] : []),
   ];
