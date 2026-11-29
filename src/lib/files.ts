@@ -26,13 +26,26 @@ export function downloadJSON(filename: string, data: unknown) {
   downloadText(filename, JSON.stringify(data, null, 2), 'application/json');
 }
 
-export function downloadCSV(filename: string, rows: Record<string, unknown>[]) {
+// Include formula markers used by different locales and leading control characters.
+const CSV_FORMULA_PREFIX = /^[\s\u200B-\u200D\u2060]*[=+@\t\r\n＝＋－＠-]/u;
+
+export function serializeCsv(rows: readonly Record<string, unknown>[]): string {
   const normalized = rows.map((row) =>
     Object.fromEntries(
       Object.entries(row).map(([k, v]) => [k, Array.isArray(v) || (v && typeof v === 'object') ? JSON.stringify(v) : v]),
     ),
   );
-  downloadText(filename, Papa.unparse(normalized), 'text/csv');
+  const csv = Papa.unparse(normalized, {
+    escapeFormulae: CSV_FORMULA_PREFIX,
+    // Papa already quotes commas, line breaks and double quotes.
+    quotes: (value: unknown) => typeof value === 'string' && /[;\t|]/u.test(value),
+  });
+  // Excel uses the BOM to detect UTF-8 when opening a CSV directly.
+  return csv ? `\uFEFF${csv}` : csv;
+}
+
+export function downloadCSV(filename: string, rows: Record<string, unknown>[]) {
+  downloadText(filename, serializeCsv(rows), 'text/csv');
 }
 
 export function slug(text: string): string {

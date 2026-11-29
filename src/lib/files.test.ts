@@ -1,5 +1,63 @@
 import { describe, expect, test } from 'vitest';
-import { engineRows, parseCsv } from './files';
+import { engineRows, parseCsv, serializeCsv } from './files';
+
+describe('serializeCsv', () => {
+  test('escapes formula markers in exported text and dynamic headers', () => {
+    const textValues = [
+      '=1+1', '+7', '-001', '@표시',
+      '\t검토', '\r確認', '\n確認',
+      '＝合計', '＋合計', '－合計', '＠集計',
+      '  =1+1', '\uFEFF=1+1', '\u200B=1+1', '=1+1\n메모',
+    ];
+    const sourceRows = Object.freeze(textValues.map((value) => Object.freeze({
+      '=활동': value,
+      '＠担当': '現場',
+    })));
+    const exported = serializeCsv(sourceRows);
+    const parsed = parseCsv(exported);
+
+    expect(exported.split('\r\n')[0]).toBe(`\uFEFF"'=활동","'＠担当"`);
+    expect(parsed.headers).toEqual(["'=활동", "'＠担当"]);
+    expect(parsed.malformed).toEqual([]);
+    expect(parsed.rows).toEqual(textValues.map((value) => ({
+      "'=활동": `'${value}`,
+      "'＠担当": '現場',
+    })));
+    expect(sourceRows.map((row) => row['=활동'])).toEqual(textValues);
+  });
+
+  test('preserves column order, numeric KPIs and Korean and Japanese text', () => {
+    const exported = serializeCsv([
+      { activity: '입장', resource: '会場', case_id: '-12.5', roi_pct: -12.5, n: 0 },
+      { n: 2, roi_pct: 18.75, case_id: '001', resource: '案内', activity: '준비' },
+    ]);
+
+    expect(exported).toBe([
+      '\uFEFFactivity,resource,case_id,roi_pct,n',
+      `입장,会場,"'-12.5",-12.5,0`,
+      '준비,案内,001,18.75,2',
+    ].join('\r\n'));
+  });
+
+  test('keeps quotes, line breaks and alternate separators inside their original fields', () => {
+    const row = {
+      '説明;열': '메모,"=1+1"\r\n다음;項目',
+      user_input: '한글;日本語',
+      resource: '담당\t現場',
+      activity: '입장|退場',
+      case_ids: ['-001', '002'],
+    };
+    const exported = serializeCsv([row]);
+
+    expect(exported).toBe([
+      '\uFEFF"説明;열",user_input,resource,activity,case_ids',
+      '"메모,""=1+1""\r\n다음;項目","한글;日本語","담당\t現場","입장|退場","[""-001"",""002""]"',
+    ].join('\r\n'));
+    const parsed = parseCsv(exported);
+    expect(parsed.malformed).toEqual([]);
+    expect(parsed.rows).toEqual([{ ...row, case_ids: JSON.stringify(row.case_ids) }]);
+  });
+});
 
 describe('parseCsv / engineRows (UI parsing boundary)', () => {
   test('keeps quoted commas, leading-zero case IDs and empty strings as strings', () => {
