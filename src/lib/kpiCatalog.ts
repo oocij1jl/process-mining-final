@@ -1,3 +1,4 @@
+import { displayResourceKeys } from './format';
 /**
  * Plain-language names for engine metric IDs (presentation only).
  * The engine's own `Metric.definition` stays the authoritative definition and is
@@ -33,4 +34,17 @@ export function kpiName(id: string): string {
 
 export function kpiQuestion(id: string): string | undefined {
   return NAMES[id]?.question;
+}
+
+/**
+ * Display-only rewrite of engine-generated text (e.g. Finding.text): resource
+ * keys → readable labels, metric IDs → plain names, long decimals → at most two
+ * decimals. The stored and exported text keeps the engine's exact wording.
+ */
+export function displayEngineText(text: string): string {
+  let out = displayResourceKeys(text);
+  for (const id of Object.keys(NAMES)) {
+    if (out.includes(id)) out = out.replace(new RegExp(`\\b${id}\\b`, 'g'), NAMES[id]!.name);
+  }
+  return out.replace(/\b\d+\.\d{3,}\b/g, (n) => Number(n).toLocaleString('en-US', { maximumFractionDigits: 2 })).replace(/(\d) %/g, '$1%');
 }

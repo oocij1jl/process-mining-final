@@ -182,6 +182,7 @@ function Studio({ navigate }: { navigate: (p: PageId) => void }) {
 
       {tab === 'compare' && (
         <div className="grid gap-3 lg:grid-cols-2">
+          <div className="lg:col-span-2"><CompareSummary xml={asIsXml} name={asIsName} onOpenMapping={() => setTab('mapping')} /></div>
           <ComparePane title="Reference / To-be model" badge={<Badge tone="violet">modeled</Badge>}>
             <ModelSwitch asIsName={asIsName} asIsXml={asIsXml} asIsStatus={asIsStatus} revision={revision} toBeXml={toBeXml} onStart={startToBe} manifestToBe={manifestToBe} />
           </ComparePane>
@@ -502,6 +503,61 @@ function ToBeEditor({
           </div>
         </Notice>
       )}
+    </div>
+  );
+}
+
+/* ------------------------------ Compare summary ------------------------------ */
+
+/**
+ * One-line summary of the engine's BPMN comparison for the reference model:
+ * activity mapping rate and the limited adjacent-transition check. Not a
+ * conformance fitness score.
+ */
+function CompareSummary({ xml, name, onOpenMapping }: { xml?: string; name: string | null; onOpenMapping: () => void }) {
+  const { api, selectedTraces } = useAnalysis();
+  const ws = useWorkspace();
+  const parsed = useMemo(() => (xml ? parseBpmn(xml) : null), [xml]);
+  // Several pools: use the one with the most tasks (the operational process); the mapping tab lets the user pick.
+  const proc = parsed && !parsed.error ? [...parsed.processes].sort((a, b) => b.reference.nodes.filter((n) => n.kind === 'task').length - a.reference.nodes.filter((n) => n.kind === 'task').length)[0] ?? null : null;
+  const taskIds = new Set(proc?.reference.nodes.filter((n) => n.kind === 'task').map((n) => n.id) ?? []);
+  const overrides = (ws?.bpmnOverrides ?? []).filter((o) => o.taskId === null || taskIds.has(o.taskId));
+  const available = hasCapability(api, 'getBpmnComparison');
+  const res = useMemo(
+    () => (proc && available ? callEngine(api, 'getBpmnComparison', selectedTraces, proc.reference, overrides) : null),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [api, available, proc, selectedTraces, JSON.stringify(overrides)],
+  );
+  if (!xml || !proc || !res) return null;
+  if (res.status !== 'ok') return <EngineGate result={res}>{() => null}</EngineGate>;
+  const c = res.data;
+  const adj = c.adjacency;
+  return (
+    <div className="flex flex-wrap items-center gap-x-5 gap-y-1.5 rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-[13px]">
+      <span className="text-slate-500">{name ?? 'Reference'}{parsed && parsed.processes.length > 1 ? ` · ${proc.name}` : ''}</span>
+      <span>
+        <span className="text-slate-500">Activities mapped to tasks:</span>{' '}
+        <b className="tabular">{c.mappedActivityCount} / {c.discoveredActivityCount}</b>
+        {c.discoveredActivityCount > 0 && <span className="text-slate-500"> ({fmtShare(c.mappedActivityCount / c.discoveredActivityCount)})</span>}
+      </span>
+      <span>
+        <span className="text-slate-500">Adjacent-transition check:</span>{' '}
+        {adj.status === 'unsupported' ? (
+          <span className="text-slate-600">not checked (model outside the simple sequential/XOR subset)</span>
+        ) : (
+          <>
+            <b className="tabular">{(adj.checkedTransitionCount ?? 0).toLocaleString('en-US')}</b> transitions checked ·{' '}
+            {adj.deviations.length ? (
+              <b className="text-amber-700 tabular">{adj.deviations.reduce((n, d) => n + d.count, 0)} not allowed by the model</b>
+            ) : (
+              <b className="text-emerald-700">0 not allowed</b>
+            )}
+            {(adj.skippedTransitionCount ?? 0) > 0 && <span className="text-slate-500"> · {adj.skippedTransitionCount} skipped</span>}
+          </>
+        )}
+      </span>
+      <Badge tone="neutral" title="Only direct transitions between mapped tasks are checked; this is not a full conformance fitness measure.">limited check · not a fitness score</Badge>
+      <button type="button" onClick={onOpenMapping} className="ml-auto text-xs font-medium text-brand-700 hover:underline">Activity mapping →</button>
     </div>
   );
 }

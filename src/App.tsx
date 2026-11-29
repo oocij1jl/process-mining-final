@@ -1,6 +1,6 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { AnalysisProvider } from './state/analysis';
-import { StoreProvider } from './state/store';
+import { StoreProvider, useStore } from './state/store';
 import type { PageId } from './state/types';
 import { CaseDrawer } from './components/cases';
 import { ScopeBar, Sidebar, Toasts, useHashRoute } from './components/layout';
@@ -30,7 +30,26 @@ const PAGE_COMPONENTS: Record<PageId, (props: { navigate: (p: PageId) => void })
 /** Graph-first workspaces use the full width of the window. */
 const WIDE: ReadonlySet<PageId> = new Set(['analysis', 'model']);
 
+/**
+ * The event log lives only in memory. For a user's own upload, warn before a
+ * refresh or close unloads it (designs, targets and plans are kept in the browser).
+ */
+function useUnloadWarning() {
+  const { state } = useStore();
+  const own = state.dataset?.sourceKind === 'user_upload';
+  useEffect(() => {
+    if (!own) return;
+    const onBefore = (e: BeforeUnloadEvent) => {
+      e.preventDefault();
+      e.returnValue = '';
+    };
+    window.addEventListener('beforeunload', onBefore);
+    return () => window.removeEventListener('beforeunload', onBefore);
+  }, [own]);
+}
+
 function Shell() {
+  useUnloadWarning();
   const [page, navigate] = useHashRoute();
   const [menu, setMenu] = useState(false);
   const Page = PAGE_COMPONENTS[page];
@@ -39,7 +58,7 @@ function Shell() {
       <Sidebar page={page} navigate={navigate} open={menu} onClose={() => setMenu(false)} />
       <div id="pp-main" className="pp-scroll flex min-w-0 flex-1 flex-col overflow-auto">
         <ScopeBar onMenu={() => setMenu(true)} navigate={navigate} />
-        <main className={cx('w-full flex-1', WIDE.has(page) ? 'px-3 py-3 md:px-4' : 'mx-auto max-w-[1360px] px-4 py-6 md:px-8')}>
+        <main className={cx('w-full flex-1', WIDE.has(page) ? 'px-3 pb-6 pt-3 md:px-4' : 'mx-auto max-w-[1360px] px-4 pb-24 pt-6 md:px-8')}>
           <ErrorBoundary key={page} label={page}>
             <Page navigate={navigate} />
           </ErrorBoundary>

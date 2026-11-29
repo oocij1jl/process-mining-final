@@ -54,13 +54,15 @@ export function OverviewPage({ navigate }: { navigate: (p: PageId) => void }) {
     navigate(page);
   };
 
-  const commit = (d: Draft, then?: { processKey?: string; explore?: boolean }) => {
+  const commit = (d: Draft, then?: { processKey?: string; explore?: boolean; festivalOverview?: boolean }) => {
     if (draftProblems(d).blocked) return;
     dispatch({ type: 'LOAD_DATASET', dataset: datasetFromDraft(d) });
     if (then?.processKey) dispatch({ type: 'SET_VIEW', view: { processKey: then.processKey } });
     dispatch({ type: 'TOAST', tone: 'success', message: `Loaded ${d.metadata?.name ?? d.sourceName}` });
     setDraft(null);
-    if (then?.explore) {
+    if (then?.festivalOverview) {
+      navigate('festival');
+    } else if (then?.explore) {
       dispatch({ type: 'SET_VIEW', view: { analysisMode: 'frequency' } });
       navigate('analysis');
     }
@@ -87,7 +89,7 @@ export function OverviewPage({ navigate }: { navigate: (p: PageId) => void }) {
     commit(d);
   };
 
-  const loadFestival = async (processKey: string) => {
+  const loadFestival = async (processKey: string, overview = false) => {
     if (manifest.status !== 'ready') return;
     const m = manifest.manifest;
     setLoadError(null);
@@ -112,7 +114,7 @@ export function OverviewPage({ navigate }: { navigate: (p: PageId) => void }) {
         },
       });
       // One click when the manifest CSV maps automatically; otherwise show the column matcher.
-      if (!draftProblems(d).blocked) commit(d, { processKey, explore: true });
+      if (!draftProblems(d).blocked) commit(d, { processKey, explore: !overview, festivalOverview: overview });
       else setDraft(d);
     } catch (e) {
       setLoadError(e instanceof Error ? e.message : String(e));
@@ -258,7 +260,7 @@ function Landing({
   busy: string | null;
   error: ReactNode;
   onOrder: () => void;
-  onFestival: (processKey: string) => void;
+  onFestival: (processKey: string, overview?: boolean) => void;
   onFile: (f: File) => void;
   onFixture: () => void;
   onQuestion: (page: PageId, mode?: AnalysisMode) => void;
@@ -284,18 +286,24 @@ function Landing({
               Turn an event log into a process map, see where cases slow down, repeat or change hands, then design and test an improvement — with every number linked to the cases behind it.
             </p>
             <div className="mt-6 flex flex-wrap items-center gap-3">
-              <Button variant="primary" size="lg" iconRight="arrowRight" onClick={onOrder}>
-                Explore a sample process
+              <Button variant="primary" size="lg" iconRight="arrowRight" disabled={manifest.status !== 'ready' || !!busy} onClick={() => onFestival('stage', true)}>
+                {busy ? 'Loading Festival data…' : 'Explore Festival Operations'}
               </Button>
               <label className="inline-flex h-11 cursor-pointer items-center gap-2 rounded-lg border border-slate-300 bg-white px-4 text-[15px] font-medium text-slate-700 shadow-sm hover:bg-slate-50 focus-within:ring-2 focus-within:ring-brand-500">
                 <Icon name="upload" className="h-4 w-4" />
-                Upload your log
+                Upload your event log (CSV/XES)
                 <input type="file" accept=".csv,.txt,.xes,.xml,text/csv" className="sr-only" onChange={(e) => e.target.files?.[0] && onFile(e.target.files[0])} />
               </label>
             </div>
-            <p className="mt-3 text-xs text-slate-500">CSV or XES · processed locally in your browser · nothing is uploaded</p>
+            <div className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-slate-500">
+              <button type="button" onClick={onOrder} className="font-medium text-brand-700 underline decoration-brand-300 underline-offset-2 hover:decoration-brand-600">
+                Try a simple Order Processing example
+              </button>
+              <span className="whitespace-nowrap">· CSV/XES processed locally · nothing is uploaded</span>
+            </div>
+            {manifest.status === 'missing' && <p className="mt-2 text-xs text-amber-700">The Festival dataset is not published in this build; use the Order Processing example or your own log.</p>}
           </div>
-          <HeroDiagram />
+          <FestivalCaseCard manifest={manifest} busy={busy} onFestival={onFestival} />
         </div>
       </section>
 
@@ -308,25 +316,10 @@ function Landing({
         <div className="grid gap-4 lg:grid-cols-3">
           <Card className="flex flex-col" bodyClassName="flex flex-1 flex-col">
             <div className="flex items-center gap-2">
-              <span className="grid h-8 w-8 place-items-center rounded-lg bg-brand-50 text-brand-600"><Icon name="file" /></span>
-              <div>
-                <div className="text-[14px] font-semibold text-slate-900">Order Processing</div>
-                <div className="text-xs text-slate-500">General sample · 3 orders · 11 events</div>
-              </div>
-            </div>
-            <p className="mt-3 flex-1 text-[13px] leading-relaxed text-slate-600">{ORDER_SAMPLE_DESCRIPTION}</p>
-            <div className="mt-3 flex items-center justify-between gap-2">
-              <Badge tone="violet">Synthetic</Badge>
-              <Button variant="primary" iconRight="arrowRight" onClick={onOrder}>Explore</Button>
-            </div>
-          </Card>
-
-          <Card className="flex flex-col" bodyClassName="flex flex-1 flex-col">
-            <div className="flex items-center gap-2">
               <span className="grid h-8 w-8 place-items-center rounded-lg bg-violet-50 text-violet-600"><Icon name="music" /></span>
               <div>
                 <div className="text-[14px] font-semibold text-slate-900">Music Festival Operations</div>
-                <div className="text-xs text-slate-500">Case study · three linked processes</div>
+                <div className="text-xs text-slate-500">Featured case study · three linked processes</div>
               </div>
             </div>
             {manifest.status === 'ready' ? (
@@ -346,6 +339,9 @@ function Landing({
                     <span className="mt-0.5 text-xs font-medium text-brand-600 group-hover:underline">{busy === key ? 'Loading…' : 'Explore →'}</span>
                   </button>
                 ))}
+                <Button className="mt-1 w-full justify-center" variant="primary" iconRight="arrowRight" disabled={!!busy} onClick={() => onFestival('stage', true)}>
+                  Festival Overview — main problems first
+                </Button>
                 <div className="pt-1 text-[11px] text-slate-500">
                   {manifest.manifest.name ?? manifest.manifest.csv} · synthetic · generator {manifest.manifest.generator?.version ?? '—'} · seed {manifest.manifest.generator?.seed ?? '—'}
                 </div>
@@ -361,6 +357,21 @@ function Landing({
           </Card>
 
           <UploadCard onFile={onFile} />
+          <Card className="flex flex-col" bodyClassName="flex flex-1 flex-col">
+            <div className="flex items-center gap-2">
+              <span className="grid h-8 w-8 place-items-center rounded-lg bg-brand-50 text-brand-600"><Icon name="file" /></span>
+              <div>
+                <div className="text-[14px] font-semibold text-slate-900">Order Processing</div>
+                <div className="text-xs text-slate-500">General sample · 3 orders · 11 events</div>
+              </div>
+            </div>
+            <p className="mt-3 flex-1 text-[13px] leading-relaxed text-slate-600">{ORDER_SAMPLE_DESCRIPTION}</p>
+            <div className="mt-3 flex items-center justify-between gap-2">
+              <Badge tone="violet">Synthetic</Badge>
+              <Button variant="secondary" iconRight="arrowRight" onClick={onOrder}>Try it</Button>
+            </div>
+          </Card>
+
         </div>
       </section>
 
@@ -443,42 +454,55 @@ function UploadCard({ onFile, compact }: { onFile: (f: File) => void; compact?: 
   );
 }
 
-/** Decorative mini process map for the hero (static illustration, not data). */
-function HeroDiagram() {
-  const nodes = [
-    { x: 20, y: 70, w: 92, label: 'Received' },
-    { x: 150, y: 20, w: 92, label: 'Payment' },
-    { x: 150, y: 120, w: 92, label: 'Cancelled' },
-    { x: 280, y: 20, w: 92, label: 'Packed' },
-    { x: 280, y: 120, w: 92, label: 'Shipped' },
-  ];
+const PROCESS_ICON: Record<string, IconName> = { stage: 'music', audience: 'users', equipment: 'rocket' };
+
+/** Featured case study card: real manifest information, three loadable processes. */
+function FestivalCaseCard({
+  manifest,
+  busy,
+  onFestival,
+}: {
+  manifest: ReturnType<typeof useFestivalManifest>;
+  busy: string | null;
+  onFestival: (processKey: string, overview?: boolean) => void;
+}) {
+  const m = manifest.status === 'ready' ? manifest.manifest : null;
   return (
-    <div className="hidden rounded-xl border border-slate-200 bg-slate-50/80 p-4 lg:block" aria-hidden>
-      <svg viewBox="0 0 392 170" className="h-auto w-full">
-        <defs>
-          <marker id="pp-hero-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
-            <path d="M0 0 10 5 0 10z" fill="#6366f1" />
-          </marker>
-        </defs>
-        {[
-          ['M112 82 C130 70 132 40 150 36', 4],
-          ['M112 90 C130 100 132 130 150 136', 1.6],
-          ['M242 36 L280 36', 4],
-          ['M326 52 L326 120', 3],
-        ].map(([d, w], i) => (
-          <path key={i} d={d as string} fill="none" stroke={i === 1 ? '#f59e0b' : '#6366f1'} strokeWidth={w as number} markerEnd="url(#pp-hero-arrow)" opacity={0.85} />
+    <div className="rounded-xl border border-brand-200 bg-white p-4 shadow-sm">
+      <div className="flex items-start justify-between gap-2">
+        <div>
+          <div className="text-[11px] font-semibold uppercase tracking-[0.08em] text-brand-600">Featured case study</div>
+          <div className="mt-0.5 text-[15px] font-semibold text-slate-900">{m?.name ?? 'Music Festival Operations'}</div>
+        </div>
+        <Badge tone="violet">Synthetic data</Badge>
+      </div>
+      <p className="mt-1 text-[12.5px] leading-relaxed text-slate-600">
+        Three linked processes of a fictional festival, each analysed on its own. Generated for demonstration — not a record of any real event.
+      </p>
+      <ul className="mt-3 space-y-1.5">
+        {Object.entries(FESTIVAL_PROCESS_INFO).map(([key, info]) => (
+          <li key={key}>
+            <button
+              type="button"
+              disabled={!m || !!busy}
+              onClick={() => onFestival(key)}
+              className="group flex w-full items-center gap-3 rounded-lg border border-slate-200 px-3 py-2 text-left transition hover:border-brand-300 hover:bg-brand-50/40 disabled:opacity-60"
+              title={`Load the Festival data and open the ${processLabel(key, true)} process map`}
+            >
+              <span className="grid h-8 w-8 shrink-0 place-items-center rounded-lg bg-violet-50 text-violet-600"><Icon name={PROCESS_ICON[key] ?? 'graph'} /></span>
+              <span className="min-w-0 flex-1">
+                <span className="block text-[13px] font-semibold text-slate-800">{processLabel(key, true)}</span>
+                <span className="block truncate text-[11.5px] text-slate-500">One case = {info.caseMeaning}</span>
+              </span>
+              <span className="shrink-0 text-xs font-medium text-brand-600 group-hover:underline">{busy === key ? 'Loading…' : 'Map →'}</span>
+            </button>
+          </li>
         ))}
-        {nodes.map((n) => (
-          <g key={n.label}>
-            <rect x={n.x} y={n.y} width={n.w} height={32} rx={7} fill="#fff" stroke="#cbd5e1" />
-            <rect x={n.x} y={n.y} width={4} height={32} rx={2} fill="#6366f1" />
-            <text x={n.x + 14} y={n.y + 20} fontSize={12} fontWeight={600} fill="#1e293b">{n.label}</text>
-          </g>
-        ))}
-      </svg>
-      <div className="mt-2 flex items-center justify-between text-[11px] text-slate-500">
-        <span>Illustration — your map is drawn from the log</span>
-        <span className="inline-flex items-center gap-1"><span className="inline-block h-0.5 w-4 bg-amber-500" /> exception path</span>
+      </ul>
+      <div className="mt-2.5 text-[11px] text-slate-500">
+        {m
+          ? <>{m.timezone ?? 'timezone n/a'} · generator {m.generator?.version ?? '—'} · seed {m.generator?.seed ?? '—'} · {m.csv}</>
+          : manifest.status === 'loading' ? 'Checking for the published Festival sample…' : 'Festival data is not published in this build.'}
       </div>
     </div>
   );
@@ -528,10 +552,18 @@ function LoadedDataset({
         }
       />
       {error}
+      {dataset.sourceKind === 'user_upload' && (
+        <Notice tone="info" title="Your log is kept only in this browser tab">
+          Refreshing or closing the page unloads it (you will be asked first). Saved designs, targets and plans stay in this browser and come back when you load the same file with the same settings.
+        </Notice>
+      )}
       {changing && (
         <div className="grid gap-4 md:grid-cols-[1fr_1fr]">
-          <UploadCard onFile={onFile} />
-          <Card title="Or start over" subtitle="Saved designs, targets and plans stay in this browser and come back when the same file and settings are loaded again.">
+          <div className="space-y-2">
+            <Notice tone="neutral">A new file <b>replaces</b> the current log once you confirm its column matching. Cancelling keeps the current log.</Notice>
+            <UploadCard onFile={onFile} />
+          </div>
+          <Card title="Or start over" subtitle="Unloading removes the log from this tab only. Saved designs, targets and plans stay in this browser and come back when the same file and settings are loaded again.">
             <div className="flex flex-wrap gap-2">
               {dataset.format !== 'xes' && <Button onClick={onEditMapping}>Change column matching</Button>}
               <Button variant="danger" onClick={() => dispatch({ type: 'CLEAR_DATASET' })}>Unload this log</Button>

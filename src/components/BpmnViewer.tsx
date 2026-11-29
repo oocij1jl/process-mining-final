@@ -4,10 +4,7 @@ import 'bpmn-js/dist/assets/diagram-js.css';
 import 'bpmn-js/dist/assets/bpmn-js.css';
 import 'bpmn-js/dist/assets/bpmn-font/css/bpmn-embedded.css';
 import { Button, Notice } from './ui';
-
-interface Canvas {
-  zoom(level?: number | 'fit-viewport', center?: 'auto'): number;
-}
+import { readableFit, type Canvas } from '../lib/bpmnZoom';
 
 /** Read-only BPMN 2.0 viewer (bpmn-js). Renders modeled XML; never generates BPMN. */
 export function BpmnViewer({ xml, height = 460 }: { xml: string; height?: number }) {
@@ -35,7 +32,7 @@ export function BpmnViewer({ xml, height = 460 }: { xml: string; height?: number
       .then((res) => {
         if (cancelled) return;
         setWarnings(res.warnings.length);
-        (v.get('canvas') as Canvas).zoom('fit-viewport', 'auto');
+        readableFit(v.get('canvas') as Canvas);
       })
       .catch((e: unknown) => !cancelled && setError(e instanceof Error ? e.message : String(e)));
     return () => {
@@ -43,10 +40,11 @@ export function BpmnViewer({ xml, height = 460 }: { xml: string; height?: number
     };
   }, [xml]);
 
-  const zoom = (factor: number | 'fit') => {
+  const zoom = (factor: number | 'fit' | 'readable') => {
     const canvas = viewer.current?.get('canvas') as Canvas | undefined;
     if (!canvas) return;
     if (factor === 'fit') canvas.zoom('fit-viewport', 'auto');
+    else if (factor === 'readable') readableFit(canvas);
     else canvas.zoom(canvas.zoom() * factor);
   };
 
@@ -67,7 +65,8 @@ export function BpmnViewer({ xml, height = 460 }: { xml: string; height?: number
         <div className="absolute bottom-2 left-2 flex gap-1">
           <Button size="sm" onClick={() => zoom(1.2)} aria-label="Zoom in">+</Button>
           <Button size="sm" onClick={() => zoom(1 / 1.2)} aria-label="Zoom out">−</Button>
-          <Button size="sm" onClick={() => zoom('fit')}>Fit</Button>
+          <Button size="sm" onClick={() => zoom('fit')} title="Show the whole model">Fit all</Button>
+          <Button size="sm" onClick={() => zoom('readable')} title="Readable size, from the start of the process">Readable</Button>
         </div>
       </div>
     </div>

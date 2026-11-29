@@ -4,7 +4,7 @@ import { useAnalysis, type Analysis } from '../state/analysis';
 import { useStore, useWorkspace } from '../state/store';
 import type { AppState, PageId, ProcessWorkspace } from '../state/types';
 import { downloadCSV, downloadJSON, downloadText } from '../lib/files';
-import { VIEWER_TIMEZONE } from '../lib/format';
+import { VIEWER_TIMEZONE, processLabel } from '../lib/format';
 import { RequireData } from '../components/layout';
 import { Badge, Button, Card, KeyValue, Notice, PageHeader } from '../components/ui';
 import { planExport } from './ImplementationPage';
@@ -172,34 +172,8 @@ export function ExportPage({ navigate }: { navigate: (p: PageId) => void }) {
       <PageHeader
         phase="Evidence"
         title="Evidence Export"
-        subtitle="Download the analysis, definitions, scope, provenance, designs, scenarios and plans. Exports contain the same engine results shown on screen."
+        subtitle="Download the results behind every screen — process map, KPIs, findings, cases, designs, scenarios and plans — with their definitions and data source."
       />
-      <div className="mb-4 grid gap-4 lg:grid-cols-2">
-        <Card title="Sample data & assets">
-          <div className="flex flex-wrap gap-2">
-            <Button onClick={() => downloadText('processpilot-ui-fixture.csv', UI_FIXTURE_CSV, 'text/csv')}>UI fixture CSV</Button>
-            {Object.entries(state.bpmnDocs).map(([name, xml]) => (
-              <Button key={name} onClick={() => downloadText(name.endsWith('.bpmn') ? name : `${name}.bpmn`, xml, 'application/xml')}>BPMN: {name}</Button>
-            ))}
-          </div>
-          <p className="mt-2 text-xs text-slate-500">
-            The Festival sample CSV and BPMN downloads appear in Overview & Data once the business/data track publishes them to <code className="font-mono">public/datasets</code> and <code className="font-mono">public/bpmn</code>.
-          </p>
-        </Card>
-        {d && (
-          <Card title="Current scope">
-            <KeyValue
-              items={[
-                ['Dataset', <span>{d.sourceName} <Badge tone={d.sourceKind === 'ui_fixture' ? 'amber' : 'neutral'}>{d.sourceKind}</Badge></span>],
-                ['Dataset ID', <code className="font-mono text-xs">{d.id}</code>],
-                ['Process', state.view.processKey ?? '—'],
-                ['Filter fingerprint', <code className="font-mono text-xs">{a.scope?.analysisFilterFingerprint ?? '—'}</code>],
-                ['Cases in scope', `${a.selectedTraces.length} of ${a.processTraces.length}`],
-              ]}
-            />
-          </Card>
-        )}
-      </div>
       <RequireData navigate={navigate}>
         {a.provider === 'ui_fixture' && (
           <div className="mb-4">
@@ -209,11 +183,11 @@ export function ExportPage({ navigate }: { navigate: (p: PageId) => void }) {
           </div>
         )}
         <div className="grid gap-4 lg:grid-cols-2">
-          <Card title="Full evidence bundle (JSON)" subtitle="Provenance, mapping, filter, validation, metric definitions, all engine outputs, targets, designs, scenarios and plans.">
+          <Card title="Full evidence bundle (JSON)" subtitle="Everything in one file: data source, column mapping, case scope, data check, metric definitions, all results, targets, designs, scenarios and plans.">
             <Button variant="primary" onClick={() => downloadJSON(`${base}-evidence.json`, buildEvidence(a, state, ws))}>Download evidence JSON</Button>
-            <p className="mt-2 text-xs text-slate-500">Engine steps that are not implemented or failed are recorded with their status instead of values.</p>
+            <p className="mt-2 text-xs text-slate-500">Analyses that are not available for this data are recorded with their status instead of values.</p>
           </Card>
-          <Card title="Tables (CSV)" subtitle="Each row carries dataset ID, process, filter fingerprint and provider.">
+          <Card title="Tables (CSV)" subtitle="Open in a spreadsheet. Each row records which data, process and case scope it comes from.">
             <div className="flex flex-wrap gap-2">
               {csvButtons.map((b) => (
                 <Button key={b.label} size="sm" disabled={b.disabled} onClick={b.run} title={b.disabled ? 'Not available for the current scope' : undefined}>
@@ -223,7 +197,45 @@ export function ExportPage({ navigate }: { navigate: (p: PageId) => void }) {
             </div>
           </Card>
         </div>
+        {d && (
+          <div className="mt-4 grid gap-4 lg:grid-cols-2">
+            <Card title="What is exported">
+              <KeyValue
+                items={[
+                  ['Data', <span>{d.metadata?.name ?? d.sourceName} {d.sourceKind === 'user_upload' ? <Badge tone="blue">your data</Badge> : <Badge tone="violet">synthetic</Badge>}</span>],
+                  ['Process', processLabel(state.view.processKey ?? '', d.festival)],
+                  ['Cases in scope', `${a.selectedTraces.length} of ${a.processTraces.length}${state.view.dateFrom || state.view.dateTo ? ' (case-start filter on)' : ''}`],
+                ]}
+              />
+              <details className="mt-3 text-xs text-slate-500">
+                <summary className="cursor-pointer font-medium text-slate-600">Technical identifiers (also inside every file)</summary>
+                <div className="mt-1 space-y-0.5 font-mono">
+                  <div>dataset: {d.id}</div>
+                  <div>scope: {a.scope?.analysisFilterFingerprint ?? '—'}</div>
+                  <div>source: {d.sourceName} ({d.sourceKind})</div>
+                </div>
+              </details>
+            </Card>
+            <Card title="Models">
+              {Object.keys(state.bpmnDocs).length ? (
+                <div className="flex flex-wrap gap-2">
+                  {Object.entries(state.bpmnDocs).map(([name, xml]) => (
+                    <Button key={name} size="sm" icon="download" onClick={() => downloadText(name.endsWith('.bpmn') ? name : `${name}.bpmn`, xml, 'application/xml')}>{name}</Button>
+                  ))}
+                </div>
+              ) : (
+                <p className="text-[13px] text-slate-500">No BPMN model is loaded. Open Model to load or create one.</p>
+              )}
+              <p className="mt-2 text-xs text-slate-500">To-be revisions are downloaded from the To-be editor in Model.</p>
+            </Card>
+          </div>
+        )}
       </RequireData>
+      <details className="mt-4 rounded-xl border border-slate-200 bg-white px-4 py-3 text-[13px] text-slate-600">
+        <summary className="cursor-pointer font-medium text-slate-700">For developers</summary>
+        <p className="mt-2 text-xs">A 20-row hand-authored interface test log (not analysis evidence).</p>
+        <Button size="sm" className="mt-2" onClick={() => downloadText('processpilot-ui-fixture.csv', UI_FIXTURE_CSV, 'text/csv')}>Interface test CSV</Button>
+      </details>
       <div className="mt-4">
         <WorkspaceHistory />
       </div>

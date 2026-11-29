@@ -9,7 +9,7 @@ import { useAnalysis } from '../state/analysis';
 import { useStore, useWorkspaceKey } from '../state/store';
 import type { PageId, ProcessWorkspace } from '../state/types';
 import { downloadJSON } from '../lib/files';
-import { fmtInstant, plural } from '../lib/format';
+import { fmtInstant, plural, processLabel } from '../lib/format';
 import { Badge, Button, Card, EmptyState, Table, Td, Th } from './ui';
 
 export function relationTo(ws: ProcessWorkspace, current: { datasetId?: string; processKey?: string; provider: string }): string {
@@ -34,7 +34,7 @@ export function OtherScopesNote({ navigate }: { navigate: (p: PageId) => void })
   if (!others.length) return null;
   return (
     <p className="text-xs text-slate-500">
-      {plural(others.length, 'other scope')} hold saved records (other filter, dataset revision, provider or legacy). They are not part of the current results.{' '}
+      {plural(others.length, 'other scope')} (another process, case filter or data version) {others.length === 1 ? 'holds' : 'hold'} saved designs, targets or plans. They are not part of the current results.{' '}
       <button type="button" className="font-medium text-brand-600 hover:underline" onClick={() => navigate('export')}>
         View in Workspace history
       </button>
@@ -51,7 +51,7 @@ export function WorkspaceHistory() {
   return (
     <Card
       title="Workspace history"
-      subtitle="Records saved for other scopes or providers, and records from before v1.1. Read-only: never applied to the current analysis, never deleted automatically."
+      subtitle="Designs, targets, scenarios and plans saved for other processes, case filters or data versions. Shown read-only; switch the process or filter in the top bar to work on them."
     >
       {!others.length ? (
         <EmptyState title="No records from other scopes" />
@@ -59,7 +59,7 @@ export function WorkspaceHistory() {
         <Table className="max-h-[420px]">
           <thead>
             <tr>
-              <Th>Relation</Th><Th>Source</Th><Th>Provider</Th><Th>Process</Th><Th>Case filter</Th><Th align="right">Records</Th><Th />
+              <Th>Relation</Th><Th>Source</Th><Th>Computed by</Th><Th>Process</Th><Th>Case filter</Th><Th align="right">Records</Th><Th />
             </tr>
           </thead>
           <tbody>
@@ -75,13 +75,14 @@ export function WorkspaceHistory() {
 
 function HistoryRow({ wsKey, ws, relation, open, onToggle }: { wsKey: string; ws: ProcessWorkspace; relation: string; open: boolean; onToggle: () => void }) {
   const f = ws.meta.filter;
+  const festival = !!useStore().state.dataset?.festival;
   return (
     <>
       <tr>
         <Td><Badge tone={ws.meta.legacy ? 'amber' : 'neutral'}>{relation}</Badge></Td>
         <Td className="max-w-[220px] truncate text-xs" >{ws.meta.sourceName}</Td>
-        <Td>{ws.meta.provider === 'ui_fixture' ? <Badge tone="amber">UI fixture</Badge> : <Badge>engine</Badge>}</Td>
-        <Td className="font-mono text-xs">{ws.meta.scope.processKey}</Td>
+        <Td>{ws.meta.provider === 'ui_fixture' ? <Badge tone="amber">UI fixture</Badge> : <Badge>analysis engine</Badge>}</Td>
+        <Td className="text-xs">{processLabel(ws.meta.scope.processKey, festival)}</Td>
         <Td className="text-xs">{ws.meta.legacy ? 'not recorded' : f.dateFrom || f.dateTo ? `${f.dateFrom || '…'} → ${f.dateTo || '…'}` : 'all cases'}</Td>
         <Td align="right" className="text-xs">
           {ws.targets.length} targets · {ws.designs.length} designs · {ws.scenarios.length} scenarios · {ws.plans.length} plans

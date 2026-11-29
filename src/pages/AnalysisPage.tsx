@@ -4,14 +4,15 @@
  * All values come from engine DTOs via useAnalysis(); this page only selects,
  * highlights and formats them.
  */
-import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import type { DFG, Finding, GapSummary, ResourceAnalysis, Variant } from '../contracts';
 import type { ReplayFrame } from '../v03-contracts';
 import { useAnalysis } from '../state/analysis';
 import { useStore, useWorkspace } from '../state/store';
 import { gateScenarioAvailable } from '../festival/adapter';
 import type { AnalysisMode, PageId } from '../state/types';
-import { fmtMinutes, fmtNumber, fmtPct, fmtShare, plural, resourceLabel } from '../lib/format';
+import { fmtMinutes, fmtNumber, fmtPct, fmtShare, fmtValue, plural, resourceLabel } from '../lib/format';
+import { displayEngineText } from '../lib/kpiCatalog';
 import { FlowGraph, type GraphSelection } from '../components/graph/FlowGraph';
 import { RequireData } from '../components/layout';
 import { Icon, type IconName } from '../components/icons';
@@ -31,23 +32,27 @@ import {
   nodeId,
   parseEdgeId,
   pathHighlight,
+  readableHandoffThreshold,
   rNode,
+  roleColors,
+  roleLabel,
   serviceFor,
   startEdgeId,
   type GapType,
   type Highlight,
 } from './analysis/graphs';
 import { CaseList, CaseTimeline, FindingCard, designFromFinding, findingRule } from './analysis/inspector';
+import { GraphHelp, ModeSummary } from './analysis/summary';
 import { PatternsPanel, ReplayBar, ReworkPanel, VariantList } from './analysis/modes';
 
-const MODES: { id: AnalysisMode; label: string; icon: IconName; help: string }[] = [
-  { id: 'frequency', label: 'Frequency', icon: 'graph', help: 'Boxes are activities, arrows are what directly followed what in the same case. Numbers count how often.' },
-  { id: 'performance', label: 'Performance', icon: 'clock', help: 'Arrows are coloured by the average time between steps. Red = slower. Each value shows how many observations it is based on.' },
-  { id: 'variants', label: 'Variants', icon: 'route', help: 'A variant is one exact path through the process. Pick one to see it on the map and the cases that followed it.' },
-  { id: 'rework', label: 'Rework', icon: 'repeat', help: 'Where the same activity happens more than once in a case. Repetition is not automatically an error.' },
-  { id: 'handover', label: 'Hand-overs', icon: 'users', help: 'Who passes work to whom: an arrow means one resource’s step was directly followed by another resource’s step in the same case (WTN-inspired).' },
-  { id: 'patterns', label: 'Patterns', icon: 'branch', help: 'Observed sequences, alternative next steps, loops and overlapping activities (ICN-inspired). Candidates only — not proven gateways.' },
-  { id: 'replay', label: 'Replay', icon: 'play', help: 'Play the log over time: each case sits on its latest recorded activity. Only recorded states are shown; no waiting is invented.' },
+const MODES: { id: AnalysisMode; label: string; icon: IconName; question: string; help: string }[] = [
+  { id: 'frequency', label: 'Frequency', icon: 'graph', question: 'What actually happens?', help: 'Boxes are activities, arrows are what directly followed what in the same case. Numbers count how often.' },
+  { id: 'performance', label: 'Performance', icon: 'clock', question: 'Where should we investigate delays?', help: 'Arrows are coloured by the average time between steps. Red = slower. Each value shows how many observations it is based on.' },
+  { id: 'variants', label: 'Variants', icon: 'route', question: 'What are the most common paths?', help: 'A variant is one exact path through the process. Pick one to see it on the map and the cases that followed it.' },
+  { id: 'rework', label: 'Rework', icon: 'repeat', question: 'Which steps are repeated?', help: 'Where the same activity happens more than once in a case. Repetition is not automatically an error.' },
+  { id: 'handover', label: 'Hand-overs', icon: 'users', question: 'Who passes work to whom?', help: 'An arrow means one resource’s step was directly followed by another resource’s step in the same case (WTN-inspired). Colour = role.' },
+  { id: 'patterns', label: 'Patterns', icon: 'branch', question: 'Which execution patterns are observed?', help: 'Observed sequences, alternative next steps, loops and overlapping activities (ICN-inspired). Candidates only — not proven gateways.' },
+  { id: 'replay', label: 'Replay', icon: 'play', question: 'How do cases progress over time?', help: 'Play the log over time: each case sits on its latest recorded activity. Only recorded states are shown; no waiting is invented.' },
 ];
 
 type InspectorView =
@@ -83,6 +88,12 @@ function Explorer({ navigate }: { navigate: (p: PageId) => void }) {
   const [fullscreen, setFullscreen] = useState(false);
   const [rankdir, setRankdir] = useState<'TB' | 'LR'>('TB');
 
+  // Large hand-over networks start with a readable display threshold (labelled; results unchanged).
+  const raForDefault = resources?.status === 'ok' ? resources.data : null;
+  useEffect(() => {
+    setMinWtn(raForDefault ? readableHandoffThreshold(raForDefault) : 1);
+  }, [raForDefault]);
+
   // Reset transient selection when the analysis scope changes.
   useEffect(() => {
     setSelection(null);
@@ -91,6 +102,13 @@ function Explorer({ navigate }: { navigate: (p: PageId) => void }) {
     setFocus(new Set());
     setPatternHl(null);
   }, [scope?.datasetId, scope?.processKey, scope?.analysisFilterFingerprint]);
+
+  // A focus already narrows the network, so all of its hand-overs are shown; clearing it restores the readable default.
+  const changeFocus = (f: Set<string>) => {
+    setFocus(f);
+    setSelection(null);
+    setMinWtn(f.size ? 1 : raForDefault ? readableHandoffThreshold(raForDefault) : 1);
+  };
 
   const changeMode = (m: AnalysisMode) => {
     setMode(m);
@@ -238,6 +256,12 @@ function Explorer({ navigate }: { navigate: (p: PageId) => void }) {
     setInspector((cur) => (cur.kind === 'case' ? { kind: 'none' } : cur.kind === 'finding' ? { kind: 'none' } : cur));
   }, []);
 
+  // Show the result of a click at once: scroll the inspector back to its top.
+  const inspectorRef = useRef<HTMLElement>(null);
+  useEffect(() => {
+    inspectorRef.current?.scrollTo({ top: 0 });
+  }, [selection, inspector]);
+
   const pickCase = (k: string) => setInspector((cur) => ({ kind: 'case', caseKey: k, back: cur.kind === 'case' ? cur.back : cur }));
 
   /* ---------- findings → design / show on map ---------- */
@@ -279,7 +303,7 @@ function Explorer({ navigate }: { navigate: (p: PageId) => void }) {
     );
   } else if (mode === 'handover' && ra) {
     inspectorBody = <HandoverInspector ra={ra} selection={selection} onSelect={setSelection} onPick={pickCase} />;
-  } else if (mode === 'variants' && vs && selectedVariant) {
+  } else if (mode === 'variants' && vs && selectedVariant && !selection) {
     inspectorBody = <VariantInspector v={selectedVariant} onPick={pickCase} />;
   } else if (mode === 'rework' && !selection) {
     inspectorBody = <ReworkPanel dfg={dfgData} onPick={pickCase} onSelectActivity={(act) => setSelection({ type: 'node', id: nodeId(act) })} />;
@@ -345,11 +369,16 @@ function Explorer({ navigate }: { navigate: (p: PageId) => void }) {
           ]}
         />
       )}
-      {mode === 'handover' && ra && <ResourceFocus all={ra.resources.map((r) => r.resource)} focus={focus} onChange={(f) => { setFocus(f); setSelection(null); }} />}
+      {mode === 'handover' && ra && <RoleFilter ra={ra} focus={focus} onChange={changeFocus} />}
+      {mode === 'handover' && ra && <ResourceFocus all={ra.resources.map((r) => r.resource)} focus={focus} onChange={changeFocus} />}
       {stats && (mode === 'frequency' || mode === 'performance' || mode === 'handover' || mode === 'rework') && (
         <span className="text-xs text-slate-500 tabular">
           Showing <b className="text-slate-700">{stats.shownEdges}</b> of {plural(stats.totalEdges, mode === 'handover' ? 'hand-over pair' : 'transition')}
           {stats.shownEdges < stats.totalEdges && <Badge tone="brand" className="ml-1.5">display filter · results unchanged</Badge>}
+          {mode === 'handover' && !!stats.hiddenNodes && <span className="ml-1.5">· {plural(stats.hiddenNodes, 'resource')} without a visible arrow hidden</span>}
+          {stats.shownEdges < stats.totalEdges && (
+            <button type="button" className="ml-1.5 font-medium text-brand-700 hover:underline" onClick={() => { (mode === 'handover' ? setMinWtn : setMinDfg)(1); setFocus(new Set()); }}>Show all</button>
+          )}
         </span>
       )}
       <div className="ml-auto flex items-center gap-3">
@@ -446,21 +475,20 @@ function Explorer({ navigate }: { navigate: (p: PageId) => void }) {
           aria-label="Process graph"
         >
           {toolbar}
+          <ModeSummary mode={mode} question={modeMeta.question} perfMetric={perfMetric} onPickEdge={(f, t) => setSelection({ type: 'edge', id: edgeId(f, t) })} onPickHandoff={(f, t) => setSelection({ type: 'edge', id: hEdge(f, t) })} onPickVariant={(id) => { setVariantId(id); setInspector({ kind: 'none' }); setSelection(null); }} />
           <div className="flex min-h-0 flex-1">
             {mode === 'variants' && vs && (
               <VariantList variants={vs} selected={variantId} onSelect={(id) => { setVariantId(id); setInspector({ kind: 'none' }); setSelection(null); }} />
             )}
             <div className="relative min-h-[440px] min-w-0 flex-1 bg-slate-50/40">
               {canvas}
-              <div className="pointer-events-none absolute bottom-6 right-3 max-w-xs rounded-lg bg-white/90 px-2.5 py-1.5 text-[11.5px] leading-snug text-slate-600 shadow-sm ring-1 ring-slate-200">
-                <b className="font-semibold text-slate-800">{modeMeta.label}.</b> {modeMeta.help}
-              </div>
+              <GraphHelp key={mode} label={modeMeta.label} text={modeMeta.help} />
             </div>
           </div>
           {mode === 'replay' && <ReplayBar variants={vs ?? []} onFrame={setReplayFrame} />}
         </section>
 
-        <aside className="pp-scroll min-h-0 overflow-auto rounded-xl border border-slate-200 bg-white p-4" aria-label="Inspector">
+        <aside ref={inspectorRef} className="pp-scroll min-h-0 overflow-auto rounded-xl border border-slate-200 bg-white p-4" aria-label="Inspector">
           <div className="mb-3 flex items-center justify-between">
             <div className="text-[11px] font-semibold uppercase tracking-[0.08em] text-slate-500">Inspector</div>
             {(selection || inspector.kind !== 'none') && (
@@ -528,24 +556,74 @@ function DefaultInspector({
       <p className="text-[12.5px] leading-relaxed text-slate-500">
         Click any box, arrow or number on the map to see its measures and the actual cases behind it.
       </p>
-      <div>
-        <SectionLabel right={<InfoTip>Findings come from deterministic rules in the engine. They point to where to look; they are not proven causes or guaranteed savings.</InfoTip>}>
-          Findings ({findings.length})
-        </SectionLabel>
-        <EngineGate result={fr}>
-          {() =>
-            findings.length ? (
+      <ModeFindings mode={mode} findings={findings} onShow={onShow} onDesign={onDesign} linked={linked} result={fr} />
+    </div>
+  );
+}
+
+/** Findings relevant to the current mode only (no full repetition on every tab). */
+function ModeFindings({
+  mode,
+  findings,
+  onShow,
+  onDesign,
+  linked,
+  result,
+}: {
+  mode: AnalysisMode;
+  findings: Finding[];
+  onShow: (f: Finding) => void;
+  onDesign: (f: Finding) => void;
+  linked: (id: string) => number;
+  result: ReturnType<typeof useAnalysis>['findings'];
+}) {
+  const [expanded, setExpanded] = useState<string | null>(null);
+  const relevant =
+    mode === 'performance'
+      ? findings.filter((f) => !!f.edge || findingRule(f)?.startsWith('target') || findingRule(f) === 'audience_queue')
+      : mode === 'handover'
+        ? findings.filter((f) => findingRule(f) === 'workload')
+        : mode === 'frequency'
+          ? findings
+          : [];
+  if (mode === 'variants' || mode === 'replay') {
+    return <p className="text-[12.5px] text-slate-500">{mode === 'variants' ? 'Pick a variant on the left to see its path and cases.' : 'Press Play or drag the time slider below the map.'}</p>;
+  }
+  return (
+    <div>
+      <SectionLabel right={<InfoTip>Findings come from deterministic rules in the engine. They point to where to look; they are not proven causes or guaranteed savings.</InfoTip>}>
+        {mode === 'frequency' ? `Findings (${findings.length})` : `Findings for this view (${relevant.length})`}
+      </SectionLabel>
+      <EngineGate result={result}>
+        {() =>
+          relevant.length ? (
+            mode === 'frequency' ? (
+              <ul className="space-y-1.5">
+                {relevant.map((f) => (
+                  <li key={f.id}>
+                    {expanded === f.id ? (
+                      <FindingCard f={f} active={false} onShow={() => onShow(f)} onDesign={() => onDesign(f)} linkedDesigns={linked(f.id)} />
+                    ) : (
+                      <button type="button" onClick={() => setExpanded(f.id)} className="flex w-full items-start gap-2 rounded-lg border border-slate-200 px-2.5 py-2 text-left text-[12.5px] hover:border-brand-300 hover:bg-brand-50/40">
+                        <Icon name="chevronRight" className="mt-0.5 h-3.5 w-3.5 shrink-0 text-slate-400" />
+                        <span className="min-w-0 flex-1 leading-snug text-slate-700">{displayEngineText(f.text)}</span>
+                      </button>
+                    )}
+                  </li>
+                ))}
+              </ul>
+            ) : (
               <div className="space-y-2">
-                {findings.map((f) => (
+                {relevant.map((f) => (
                   <FindingCard key={f.id} f={f} active={false} onShow={() => onShow(f)} onDesign={() => onDesign(f)} linkedDesigns={linked(f.id)} />
                 ))}
               </div>
-            ) : (
-              <p className="text-[13px] text-slate-500">No rule flagged anything in this scope.</p>
             )
-          }
-        </EngineGate>
-      </div>
+          ) : (
+            <p className="text-[13px] text-slate-500">{findings.length ? 'No finding is specific to this view.' : 'No rule flagged anything in this scope.'}</p>
+          )
+        }
+      </EngineGate>
     </div>
   );
 }
@@ -743,7 +821,7 @@ function HandoverInspector({ ra, selection, onSelect, onPick }: { ra: ResourceAn
     const inc = ra.handoffs.filter((h) => h.to === selResource.resource).sort((a, b) => b.count - a.count);
     return (
       <div className="space-y-4">
-        <Title kicker={selResource.roles.length ? `Resource · ${selResource.roles.join(', ')}` : 'Resource'} title={resourceLabel(selResource.resource)} />
+        <Title kicker={selResource.roles.length ? `Resource · ${selResource.roles.map(roleLabel).join(', ')}` : 'Resource'} title={resourceLabel(selResource.resource)} />
         <div className="grid grid-cols-2 gap-3 rounded-lg bg-slate-50 px-3 py-2.5">
           <Metric label="Steps performed" value={selResource.instances} sub="completed activity instances" />
           <Metric label="Cases" value={selResource.distinctCases} />
@@ -837,6 +915,46 @@ function HandoverInspector({ ra, selection, onSelect, onPick }: { ra: ResourceAn
       ) : (
         <Notice tone="info" title="No hand-overs in this scope">Consecutive steps share a resource or have a missing one, so no arrow is drawn.</Notice>
       )}
+    </div>
+  );
+}
+
+/**
+ * Role chips for the hand-over network: choosing a role focuses the map on its
+ * resources and their direct partners. Display only — counts stay per resource
+ * (the engine provides no role-level aggregation).
+ */
+function RoleFilter({ ra, focus, onChange }: { ra: ResourceAnalysis; focus: Set<string>; onChange: (s: Set<string>) => void }) {
+  const colors = useMemo(() => roleColors(ra), [ra]);
+  if (!colors.size) return null;
+  const membersOf = (role: string) => ra.resources.filter((r) => r.roles.includes(role)).map((r) => r.resource);
+  const isOn = (role: string) => {
+    const m = membersOf(role);
+    return m.length > 0 && m.every((r) => focus.has(r));
+  };
+  const toggle = (role: string) => {
+    const next = new Set(focus);
+    const m = membersOf(role);
+    if (isOn(role)) m.forEach((r) => next.delete(r));
+    else m.forEach((r) => next.add(r));
+    onChange(next);
+  };
+  return (
+    <div className="flex flex-wrap items-center gap-1" role="group" aria-label="Focus on a role">
+      <span className="text-xs text-slate-500">Roles</span>
+      {[...colors.entries()].map(([role, color]) => (
+        <button
+          key={role}
+          type="button"
+          aria-pressed={isOn(role)}
+          onClick={() => toggle(role)}
+          title={`${plural(membersOf(role).length, 'resource')} — show them and their direct partners`}
+          className={cx('inline-flex items-center gap-1 rounded-md border px-1.5 py-0.5 text-[11.5px]', isOn(role) ? 'border-slate-500 bg-slate-800 text-white' : 'border-slate-200 bg-white text-slate-600 hover:border-slate-300')}
+        >
+          <span className="h-2 w-2 rounded-full" style={{ background: color }} />
+          {roleLabel(role)}
+        </button>
+      ))}
     </div>
   );
 }

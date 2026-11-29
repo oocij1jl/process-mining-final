@@ -48,6 +48,7 @@ export function DataCheck() {
                 )}
               </Notice>
             )}
+            <TimestampHelp issues={v.issues} />
             {state.dataset?.acceptExclusions && (
               <Button size="sm" variant="ghost" onClick={() => dispatch({ type: 'SET_ACCEPT_EXCLUSIONS', accept: false })}>
                 Withdraw exclusion consent
@@ -68,6 +69,33 @@ export function DataCheck() {
         );
       }}
     </EngineGate>
+  );
+}
+
+/** Shown when timestamps could not be read: the rejected value next to valid examples. */
+function TimestampHelp({ issues }: { issues: Issue[] }) {
+  const { state } = useStore();
+  const bad = issues.filter((i) => i.code === 'invalid_timestamp' && i.row >= 0);
+  if (!bad.length) return null;
+  const d = state.dataset;
+  const col = (d?.mapping as unknown as Record<string, string> | undefined)?.timestamp;
+  const sample = d && col ? (d.rows[bad[0]!.row] as Record<string, string> | undefined)?.[col] : undefined;
+  const fileRow = d?.rowMap[bad[0]!.row];
+  return (
+    <Notice tone="warning" title={`${plural(bad.length, 'timestamp')} could not be read`}>
+      {sample !== undefined && (
+        <div>
+          Example{fileRow !== undefined ? ` (file row ${fileRow})` : ''}: <code className="rounded bg-white px-1 font-mono text-xs">{sample || '(empty)'}</code>
+        </div>
+      )}
+      <div className="mt-1">Use an ISO date and time with a “T” and a timezone, for example:</div>
+      <ul className="mt-0.5 list-disc pl-5 font-mono text-xs">
+        <li>2026-08-07T12:03:15+09:00</li>
+        <li>2026-08-07T03:03:15Z</li>
+        <li>2026-08-07T12:03 (only with a fixed UTC offset such as +09:00 set under Import options)</li>
+      </ul>
+      <div className="mt-1 text-xs">Formats like “07/08/2026 12:03” or “2026-08-07 12:03:15” (space instead of T) are not accepted. Fix the file, or change the column matching via “Use different data”.</div>
+    </Notice>
   );
 }
 

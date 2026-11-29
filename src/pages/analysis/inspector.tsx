@@ -5,7 +5,7 @@ import { useAnalysis } from '../../state/analysis';
 import { uid, useStore } from '../../state/store';
 import type { DesignRecord } from '../../state/types';
 import { caseLabel, displayResourceKeys, fmtInstant, fmtMinutes, fmtValue, plural, resourceLabel } from '../../lib/format';
-import { kpiName } from '../../lib/kpiCatalog';
+import { displayEngineText, kpiName } from '../../lib/kpiCatalog';
 import { Badge, Button, cx } from '../../components/ui';
 import { Icon } from '../../components/icons';
 
@@ -128,7 +128,7 @@ export function designFromFinding(f: Finding, metrics: readonly Metric[], simula
     createdAt: now,
     updatedAt: now,
     lever: null,
-    problem: displayResourceKeys(f.text),
+    problem: displayEngineText(f.text),
     rationale: '',
     assumptions: '',
     affectedResources: [],
@@ -176,7 +176,7 @@ export function FindingCard({
         <Badge tone={rule?.startsWith('target') ? 'red' : rule === 'rework' ? 'amber' : 'brand'}>{(rule && RULE_LABEL[rule]) ?? 'Finding'}</Badge>
         {f.support === 'low' && <Badge tone="amber" title="Fewer than 3 observations">low support</Badge>}
       </div>
-      <p className="mt-1.5 text-[13px] font-medium leading-snug text-slate-800">{displayResourceKeys(f.text)}</p>
+      <p className="mt-1.5 text-[13px] font-medium leading-snug text-slate-800">{displayEngineText(f.text)}</p>
       <div className="mt-1 flex flex-wrap gap-x-3 text-[11.5px] text-slate-500 tabular">
         <span>
           {kpiName(f.metricId)}: <b className="text-slate-700">{fmtValue(f.value, f.unit)}</b>
