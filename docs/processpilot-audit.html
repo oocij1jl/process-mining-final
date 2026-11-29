@@ -1,0 +1,405 @@
+<title>ProcessPilot 배포 검수 보고서</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Noto+Sans+KR:wght@400;500;700;800&family=IBM+Plex+Mono:wght@400;500&display=swap">
+<style>
+/* Layout: single reading column (max 980px) with full-width tables; severity encoded as chips + left stripe */
+:root{
+  --bg:#f7f7fb; --surface:#ffffff; --fg:#1b1c2b; --muted:#5d6077; --line:#e2e3ee;
+  --accent:#4b3fd1; --accent-soft:#ecebfd;
+  --p0:#c62f3a; --p0-soft:#fde8ea; --p1:#b86a00; --p1-soft:#fff2dc; --p2:#3a6ea8; --p2-soft:#e6f0fb;
+  --ok:#1d7a4a; --ok-soft:#e2f5ea; --nt:#6b6e80; --nt-soft:#eeeef3;
+  --font-body:"Noto Sans KR", "Apple SD Gothic Neo", "Malgun Gothic", system-ui, sans-serif;
+  --font-mono:"IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+@media (prefers-color-scheme: dark){:root:not([data-theme="light"]){
+  --bg:#14141c; --surface:#1d1e29; --fg:#e8e8f2; --muted:#a3a5bb; --line:#33354a;
+  --accent:#a59cff; --accent-soft:#2a2850;
+  --p0:#ff7b85; --p0-soft:#3a1d22; --p1:#f2b35b; --p1-soft:#3a2b14; --p2:#86b6ec; --p2-soft:#1b2a3c;
+  --ok:#6fd49b; --ok-soft:#173326; --nt:#a3a5bb; --nt-soft:#2a2b38; color-scheme:dark}}
+:root[data-theme="dark"]{
+  --bg:#14141c; --surface:#1d1e29; --fg:#e8e8f2; --muted:#a3a5bb; --line:#33354a;
+  --accent:#a59cff; --accent-soft:#2a2850;
+  --p0:#ff7b85; --p0-soft:#3a1d22; --p1:#f2b35b; --p1-soft:#3a2b14; --p2:#86b6ec; --p2-soft:#1b2a3c;
+  --ok:#6fd49b; --ok-soft:#173326; --nt:#a3a5bb; --nt-soft:#2a2b38; color-scheme:dark}
+body{background:var(--bg);color:var(--fg);font-family:var(--font-body);font-size:15px;line-height:1.7}
+.wrap{max-width:980px;margin:0 auto;padding-block:40px 80px;padding-left:max(16px,env(safe-area-inset-left,0px));padding-right:max(16px,env(safe-area-inset-right,0px));display:flex;flex-direction:column;gap:44px}
+h1{font-size:clamp(26px,4vw,34px);line-height:1.25;margin:0;font-weight:800;text-wrap:balance;letter-spacing:-.01em}
+h2{font-size:22px;margin:0 0 14px;font-weight:800;text-wrap:balance;padding-top:8px;border-top:2px solid var(--fg)}
+h3{font-size:17px;margin:22px 0 8px;font-weight:700}
+p{margin:0 0 10px;max-width:72ch}
+.eyebrow{font-family:var(--font-mono);font-size:12px;letter-spacing:.08em;text-transform:uppercase;color:var(--muted)}
+.meta{color:var(--muted);font-size:13.5px}
+code,.mono{font-family:var(--font-mono);font-size:.88em;background:var(--nt-soft);padding:1px 5px;border-radius:4px;word-break:break-word}
+.verdict{display:grid;grid-template-columns:auto 1fr;gap:20px;align-items:start;background:var(--surface);border:1px solid var(--line);border-radius:10px;padding:22px}
+.verdict .stamp{font-weight:800;font-size:20px;color:var(--p1);border:3px solid var(--p1);border-radius:8px;padding:10px 14px;line-height:1.2;text-align:center;letter-spacing:.02em}
+.verdict .stamp small{display:block;font-size:11px;font-weight:500;letter-spacing:.08em;color:var(--muted)}
+@media (max-width:560px){.verdict{grid-template-columns:1fr}}
+.scores{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:12px}
+.score{background:var(--surface);border:1px solid var(--line);border-radius:8px;padding:14px 16px}
+.score b{font-size:24px;font-variant-numeric:tabular-nums}
+.score .bar{height:6px;background:var(--nt-soft);border-radius:3px;margin-top:8px;overflow:hidden}
+.score .bar i{display:block;height:100%;background:var(--accent)}
+.tbl{overflow-x:auto;border:1px solid var(--line);border-radius:8px;background:var(--surface)}
+table{border-collapse:collapse;width:100%;font-size:14px;min-width:640px}
+th,td{text-align:left;vertical-align:top;padding:9px 12px;border-bottom:1px solid var(--line)}
+th{font-size:12px;letter-spacing:.04em;color:var(--muted);font-weight:700;background:var(--bg);white-space:nowrap}
+tr:last-child td{border-bottom:0}
+td.num{font-variant-numeric:tabular-nums;white-space:nowrap}
+.chip{display:inline-block;font-size:11.5px;font-weight:700;padding:1px 8px;border-radius:999px;white-space:nowrap;letter-spacing:.02em}
+.c-pass{background:var(--ok-soft);color:var(--ok)}
+.c-part{background:var(--p1-soft);color:var(--p1)}
+.c-fail{background:var(--p0-soft);color:var(--p0)}
+.c-nt{background:var(--nt-soft);color:var(--nt)}
+.c-p0{background:var(--p0-soft);color:var(--p0)}
+.c-p1{background:var(--p1-soft);color:var(--p1)}
+.c-p2{background:var(--p2-soft);color:var(--p2)}
+.c-obs{background:var(--accent-soft);color:var(--accent)}
+.bug{background:var(--surface);border:1px solid var(--line);border-left:4px solid var(--p1);border-radius:8px;padding:16px 18px;display:flex;flex-direction:column;gap:6px}
+.bug.p0{border-left-color:var(--p0)} .bug.p2{border-left-color:var(--p2)}
+.bug h4{margin:0;font-size:15.5px;display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+.bug ol{margin:2px 0 0;padding-left:20px}
+.bugs{display:flex;flex-direction:column;gap:12px}
+.shots{display:grid;grid-template-columns:repeat(auto-fill,minmax(280px,1fr));gap:16px}
+figure{margin:0;background:var(--surface);border:1px solid var(--line);border-radius:8px;overflow:hidden;display:flex;flex-direction:column;min-width:0}
+figure img{display:block;width:100%;height:auto;border-bottom:1px solid var(--line);background:#fff}
+figcaption{padding:10px 12px;font-size:13.5px;line-height:1.55}
+figcaption b{display:block;margin-bottom:2px}
+.two{display:grid;grid-template-columns:1fr 1fr;gap:14px}
+@media (max-width:720px){.two{grid-template-columns:1fr}}
+.panel{background:var(--surface);border:1px solid var(--line);border-radius:8px;padding:14px 16px;min-width:0}
+.panel h4{margin:0 0 6px;font-size:14px}
+.panel ul{margin:0;padding-left:18px}
+.mock{font-family:var(--font-mono);font-size:12.5px;line-height:1.55;background:var(--bg);border:1px dashed var(--line);border-radius:6px;padding:10px 12px;white-space:pre;overflow-x:auto}
+ul.tight{margin:4px 0 0;padding-left:20px} ul.tight li{margin:2px 0}
+.note{font-size:13.5px;color:var(--muted)}
+.toc{display:flex;flex-wrap:wrap;gap:6px 14px;font-size:13.5px}
+.toc a{color:var(--accent);text-decoration:none}
+.toc a:hover,.toc a:focus-visible{text-decoration:underline}
+a:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.script{counter-reset:s;display:flex;flex-direction:column;gap:6px;margin:0;padding:0;list-style:none}
+.script li{display:grid;grid-template-columns:86px 1fr;gap:12px;background:var(--surface);border:1px solid var(--line);border-radius:6px;padding:8px 12px}
+.script .t{font-family:var(--font-mono);font-size:13px;color:var(--accent);font-variant-numeric:tabular-nums}
+</style>
+
+<div class="wrap">
+
+<header style="display:flex;flex-direction:column;gap:10px">
+  <div class="eyebrow">Production Functional &amp; UX Audit · 2026-11-29</div>
+  <h1>ProcessPilot 배포 버전 검수 보고서</h1>
+  <p class="meta">대상: process-mining-pilot.netlify.app (v0.3.0-ui) · 브라우저 직접 조작으로 검수 · 소스코드·개발 보고서 미참조 · 합성 데이터만 사용 · 검수 뷰포트 800×600 및 1440×900, 모바일 375×812 1회</p>
+  <nav class="toc" aria-label="목차">
+    <a href="#verdict">판정</a><a href="#scores">완성도</a><a href="#menus">메뉴별 검증</a><a href="#bugs">재현 오류</a><a href="#shots">스크린샷</a><a href="#pi">PI 8문항</a><a href="#validity">타당성·한계</a><a href="#ux">UI/UX</a><a href="#keep">유지·개선</a><a href="#ko">한국어</a><a href="#beforeafter">수정 전후</a><a href="#priority">우선순위</a><a href="#demo">시연 대본</a><a href="#nt">NOT TESTED</a>
+  </nav>
+</header>
+
+<section id="verdict">
+  <h2>최종 판정</h2>
+  <div class="verdict">
+    <div class="stamp"><small>SUBMISSION</small>CONDITIONAL<br>GO</div>
+    <div>
+      <p><b>분석 엔진은 제출 가능한 수준입니다.</b> 9개 영역을 실제로 조작했고, 확인한 숫자(경로 비율, 전이 시간, 자동화 점수, ROI, 대기시간)는 손계산과 일치했습니다. Design → Monitor → Implementation → Refine로 이어지는 데이터 연결도 실제로 작동합니다.</p>
+      <p><b>제출 조건은 다음 5가지입니다.</b> ① Replay의 Play 버튼 오류 수정(또는 버튼 숨김) ② Design 화면의 원시 변수명·소수점 노출 수정 ③ 개발자용 문구 정리(Export 화면) ④ 메인 CTA를 Festival 사례로 변경 ⑤ 한국어 시작 가이드 1개 추가. 모두 반나절 안에 끝낼 수 있는 범위입니다. 시연 영상은 아래 <a href="#demo">대본</a>대로 Replay 자동재생을 피하면 지금 상태로도 촬영할 수 있습니다.</p>
+    </div>
+  </div>
+</section>
+
+<section id="scores">
+  <h2>전체 완성도 및 사용성</h2>
+  <div class="scores">
+    <div class="score"><div class="eyebrow">기능 완성도</div><b>8 / 10</b><div class="bar"><i style="width:80%"></i></div><p class="note" style="margin-top:6px">19개 항목 중 PASS 10 · PARTIAL 8 · FAIL 1(Replay 자동재생)</p></div>
+    <div class="score"><div class="eyebrow">분석 정확성·투명성</div><b>8 / 10</b><div class="bar"><i style="width:80%"></i></div><p class="note" style="margin-top:6px">n값·정의·관측/모델 구분이 일관됨. 지표 정의 충돌 1건</p></div>
+    <div class="score"><div class="eyebrow">신규 사용자 사용성</div><b>5 / 10</b><div class="bar"><i style="width:50%"></i></div><p class="note" style="margin-top:6px">영어 전용, 정보 밀도 높음, 핵심 문제가 첫 화면에 드러나지 않음</p></div>
+    <div class="score"><div class="eyebrow">시연 준비도</div><b>6 / 10</b><div class="bar"><i style="width:60%"></i></div><p class="note" style="margin-top:6px">스토리는 충분하나 "무엇이 문제인가"를 한 화면에 요약한 곳이 없음</p></div>
+  </div>
+</section>
+
+<section id="menus">
+  <h2>메뉴별 실제 기능 검증 결과</h2>
+  <p class="note">PASS = 실제 조작 후 결과까지 확인 · PARTIAL = 작동하나 오류·한계 있음 · FAIL = 재현 가능한 오류 · NOT TESTED = 조작하지 않음</p>
+  <div class="tbl"><table>
+    <thead><tr><th>영역</th><th>수행한 조작</th><th>결과</th><th>판정</th></tr></thead>
+    <tbody>
+      <tr><td>Overview · 샘플 로딩</td><td>Order Processing, Festival Stage 샘플 로드, 언로드</td><td>정상. 행/스텝/케이스 수, 데이터 검증 결과 표시. 언로드는 확인 창 없이 즉시 실행</td><td><span class="chip c-pass">PASS</span></td></tr>
+      <tr><td>Overview · CSV 업로드</td><td>한글 활동명·담당자 10행 CSV(오류 1행 포함) 주입</td><td>컬럼 자동 매칭, 오류 행 제외 후 분석 정상. 단 <code>2026-08-01 10:00:00</code> 형식은 오프셋 +09:00을 지정해도 전부 거부(BUG-03)</td><td><span class="chip c-part">PARTIAL</span></td></tr>
+      <tr><td>Overview · XES 업로드</td><td>2 trace / 7 event XES 주입</td><td>파싱·로드 정상. Check→Approve 30분, 손계산과 일치</td><td><span class="chip c-pass">PASS</span></td></tr>
+      <tr><td>Overview · 프로세스 선택</td><td>상단 Process 드롭다운으로 Stage ↔ Audience 전환</td><td>전환 정상, 케이스 수 99 → 600 반영</td><td><span class="chip c-pass">PASS</span></td></tr>
+      <tr><td>Analysis · Frequency</td><td>맵 조회, 전이 클릭</td><td>인스펙터에 횟수·시간·근거 케이스 11건 표시</td><td><span class="chip c-pass">PASS</span></td></tr>
+      <tr><td>Analysis · Performance</td><td>색상 맵, 서비스 시간 확인</td><td>정상. 단 최상위 Finding이 "공연 시작→종료 32분"이라 의미 없는 병목을 강조(<a href="#validity">타당성</a> 참조)</td><td><span class="chip c-part">PARTIAL</span></td></tr>
+      <tr><td>Analysis · Variants</td><td>Variant 3 선택</td><td>5개 변형, 합계 99건 일치. 선택 경로 맵 강조 정상</td><td><span class="chip c-pass">PASS</span></td></tr>
+      <tr><td>Analysis · Rework</td><td>반복 활동 조회</td><td>작동. 단 "반복 케이스 1%"와 Findings의 "11.1%"가 같은 이름으로 충돌(BUG-04)</td><td><span class="chip c-part">PARTIAL</span></td></tr>
+      <tr><td>Analysis · Hand-overs</td><td>전체 보기, 자원 1명 Focus</td><td>Focus 필터 정상. 기본 화면은 33개 노드가 겹쳐 판독 불가</td><td><span class="chip c-part">PARTIAL</span></td></tr>
+      <tr><td>Analysis · Patterns</td><td>후보 분기·루프 조회</td><td>분기 비율·루프·관측 순서 정상, "후보일 뿐"이라는 주의 문구 있음</td><td><span class="chip c-pass">PASS</span></td></tr>
+      <tr><td>Analysis · Replay</td><td>Play(기본/1h/s), 슬라이더 수동 이동</td><td><b>Play 시 3개 데이터셋 모두 오류.</b> 슬라이더 수동 이동은 정상(BUG-01)</td><td><span class="chip c-fail">FAIL</span></td></tr>
+      <tr><td>Design</td><td>Finding 선택 → Standardize, 영향 활동, KPI 목표 ≤5% 입력, 저장</td><td>저장 정상, 목표가 Monitor에 즉시 반영. 단 원시 변수명·소수점 노출(BUG-02)</td><td><span class="chip c-part">PARTIAL</span></td></tr>
+      <tr><td>Model · As-is/To-be 비교</td><td>Compare, Activity mapping</td><td>9/9 매핑, 571개 전이 모두 모델 허용. 좌측 BPMN은 Fit 상태에서 글자가 읽히지 않음</td><td><span class="chip c-pass">PASS</span></td></tr>
+      <tr><td>Model · 편집·저장</td><td>As-is 복사 → 태스크 추가·이름 입력 → Save new revision</td><td>r2 리비전 저장 성공(요소 17→18). BPMN 파일 다운로드는 미실행</td><td><span class="chip c-pass">PASS</span></td></tr>
+      <tr><td>Implementation</td><td>Technical Check 평가, ROI 입력</td><td>점수 72.1/66.7/69.4, ROI −33.5% 모두 손계산과 일치. Quick win 사분면 반영</td><td><span class="chip c-pass">PASS</span></td></tr>
+      <tr><td>Monitor & Control</td><td>KPI 7종, 목표 상태, 추세, Drift</td><td>목표 미달 표시 정상. Resource utilization, Work outside shifts는 샘플에서 N/A</td><td><span class="chip c-part">PARTIAL</span></td></tr>
+      <tr><td>Refine · What-if</td><td>일반 큐 1→2 서버, 축제 게이트 3→4</td><td>실행·저장 정상, "modeled" 표시와 관측값 병기 정상</td><td><span class="chip c-pass">PASS</span></td></tr>
+      <tr><td>Festival Overview</td><td>3개 프로세스 KPI, 공연 검색, Stage↔Equipment 타임라인</td><td>연계 정상(PERF-D1-RIVER-06: 장비 1건 지연 + 무대 5분 지연). 집계 요약 없음, 처리량 KPI 왜곡</td><td><span class="chip c-part">PARTIAL</span></td></tr>
+      <tr><td>Evidence Export</td><td>JSON, KPI CSV (페이지 안에서 다운로드를 가로채 내용 확인)</td><td>JSON 1.3MB·31개 키, CSV 정상 생성. 개발자 문구 노출, CSV 셀 이중 이스케이프</td><td><span class="chip c-part">PARTIAL</span></td></tr>
+    </tbody>
+  </table></div>
+</section>
+
+<section id="bugs">
+  <h2>재현 가능한 오류</h2>
+  <div class="bugs">
+    <div class="bug p0"><h4><span class="chip c-p0">P0</span>BUG-01 · Replay Play 버튼을 누르면 계산 오류가 납니다</h4>
+      <ol><li>아무 데이터 로드(Festival Stage, 업로드 CSV 모두 재현)</li><li>Analysis → Replay 탭 → 설정 변경 없이 <b>Play</b></li><li>2~4초 후 빨간 박스: <code>This calculation could not be completed · The replay cursor must be inside the replay window. (getReplayFrame)</code></li></ol>
+      <p>커서 시각(예: 07 Aug 11:23)은 From–To 범위 안에 있는데도 오류가 나고, 맵에 케이스가 표시되지 않으며 인스펙터가 기본 화면으로 돌아갑니다. 일시정지 후 슬라이더를 직접 옮기면 정상입니다. 자동재생 루프가 범위 밖 값(소수점 ms 또는 분 단위로 잘린 To 값과의 비교)을 넘기는 것으로 추정됩니다. 커서 값을 <code>[from, to]</code>로 clamp하고 정수 ms로 반올림하면 고쳐질 가능성이 큽니다. 고칠 시간이 없으면 Play 버튼을 숨기고 슬라이더만 남기세요.</p></div>
+    <div class="bug p0"><h4><span class="chip c-p0">P0</span>BUG-02 · Design 화면에 원시 변수명과 긴 소수가 보입니다</h4>
+      <ol><li>Design → "Cases show configured rework…" 선택</li><li>KPI <code>Stage technical recheck share</code>, at most, 5 입력 → Save</li><li>왼쪽 Findings에 <code>stage_recheck_rate measured 11.11111111111111 % against a maximum target of 5 %.</code> 추가</li></ol>
+      <p>KPI 표시 이름과 소수점 1자리 포맷을 적용해야 합니다. 시연 화면에 바로 보이는 위치입니다.</p></div>
+    <div class="bug p1"><h4><span class="chip c-p1">P1</span>BUG-03 · 흔한 날짜 형식 CSV가 전부 거부됩니다</h4>
+      <ol><li><code>2026-08-01 10:00:00</code>(공백 구분, Excel 기본 형식) CSV 업로드 → 10행 모두 <code>invalid_timestamp</code> + "no usable rows"</li><li>Import options의 "Fixed UTC offset"에 <code>+09:00</code> 입력 후 재시도 → 여전히 10행 거부</li><li>같은 값을 <code>2026-08-01T10:00:00</code>으로 바꾸면 정상</li></ol>
+      <p>"외부 CSV를 분석하는 범용 도구"라는 소개와 맞지 않습니다. 공백 구분 형식을 허용하거나, 최소한 오류 문구에 "날짜와 시간 사이에 T를 넣고 Import options에서 오프셋을 지정하세요" 같은 예시를 넣으세요. 데이터 검증이 막힌 상태인데 토스트에는 "Loaded …"가 떠서 혼란을 줍니다. 새 파일을 올리면 기존 Festival 데이터가 확인 없이 교체됩니다.</p></div>
+    <div class="bug p1"><h4><span class="chip c-p1">P1</span>BUG-04 · "반복" 지표가 화면마다 다릅니다</h4>
+      <p>Stage 프로세스에서 Findings와 Design은 <b>Cases with repeated steps 11.1% (11건)</b>, Rework 탭 인스펙터는 <b>Cases repeating a step 1% (1/99)</b>입니다. 앞은 "설정된 재작업 활동이 있는 케이스", 뒤는 "같은 활동이 2번 이상인 케이스"라서 둘 다 맞지만, 이름이 거의 같아 발표 중 질문을 받으면 설명하기 어렵습니다. Findings 쪽 이름을 "Troubleshooting 발생 비율"처럼 바꾸세요.</p></div>
+    <div class="bug p1"><h4><span class="chip c-p1">P1</span>BUG-05 · 하단 고정 요소가 버튼을 가립니다</h4>
+      <p>Netlify 배지와 저장 토스트가 오른쪽 아래 버튼(Design의 "Draw To-be model", "Assess and plan rollout")을 덮습니다. Design 저장 직후 "Draw To-be model"을 눌렀을 때 화면이 넘어가지 않았고, 상단의 같은 버튼으로는 정상 이동했습니다. Netlify 배지는 사이트 설정에서 끌 수 있고, 토스트는 위치를 옮기면 됩니다.</p></div>
+    <div class="bug p1"><h4><span class="chip c-p1">P1</span>BUG-06 · 새로고침하면 로드한 로그가 사라집니다</h4>
+      <p>Replay 화면에서 새로고침하자 "No event log loaded" 상태로 돌아갔습니다. 시연 중 실수로 새로고침하면 처음부터 다시 해야 합니다. 같은 데이터를 다시 로드했을 때 설계·목표가 복원되는지는 확인하지 않았습니다(NOT TESTED).</p></div>
+    <div class="bug p1"><h4><span class="chip c-p1">P1</span>BUG-07 · Export 화면에 개발자용 문구와 내부 ID가 보입니다</h4>
+      <p><code>…once the business/data track publishes them to public/datasets and public/bpmn.</code>, 버튼 이름 <code>UI fixture CSV</code>, <code>BPMN: tobe:model-mx1cjwob-r3lpr:r1</code>, JSON 안의 <code>"providerDescription": "src/engine"</code>. KPI CSV의 <code>case_keys</code> 열은 이중 이스케이프된 JSON이라 Excel에서 읽기 어렵고, 값이 <code>3.2034722222222216</code>처럼 반올림되지 않습니다.</p></div>
+    <div class="bug p2"><h4><span class="chip c-p2">P2</span>기타</h4>
+      <ul class="tight">
+        <li>데이터를 로드한 뒤 "Use different data"를 누르면 샘플 목록이 나오지 않습니다. 다른 샘플로 바꾸려면 "Unload this log"를 먼저 눌러야 합니다.</li>
+        <li>Export의 Workspace history에 Stage 행이 "0 scenarios"로 나오는데, 같은 Stage 범위에서 일반 큐 시나리오 r1을 실행했습니다. 집계 대상이 다를 수 있으니 확인이 필요합니다.</li>
+        <li>Analysis 탭을 바꿀 때 이전 탭 강조가 약 1초 동안 남아 두 탭이 동시에 선택된 것처럼 보입니다.</li>
+        <li>폭이 약 1000px 미만이면 Inspector가 맵 아래로 내려가 클릭 결과가 화면에 보이지 않습니다. 375px 모바일에서는 사이드바가 본문을 덮습니다.</li>
+        <li>Design의 개선 레버 7개 버튼에 접근성 이름이 없습니다(스크린리더에서 빈 버튼).</li>
+      </ul></div>
+  </div>
+</section>
+
+<section id="shots">
+  <h2>화면별 스크린샷과 문제점</h2>
+  <div class="shots">
+    <figure><img src="audit-screenshots/01-landing.jpg" alt="ProcessPilot 첫 화면"><figcaption><b>첫 화면</b>목적 문장은 명확합니다. 하지만 메인 버튼 "Explore a sample process"가 대표 사례인 Festival이 아니라 3건짜리 Order Processing을 엽니다. 사이드바의 "Festival overview"는 데이터를 로드하기 전에는 보이지 않습니다.</figcaption></figure>
+    <figure><img src="audit-screenshots/02-performance-800px.jpg" alt="Performance 맵 800px 화면"><figcaption><b>Performance 맵 (800px)</b>노드 글자가 너무 작아 읽을 수 없습니다. Inspector가 화면 밖으로 밀려나고, 정보 박스와 Netlify 배지가 맵을 가립니다.</figcaption></figure>
+    <figure><img src="audit-screenshots/03-variants.jpg" alt="Variants 화면"><figcaption><b>Variants</b>잘 작동하는 화면입니다. 상위 2개 경로가 88.9%라는 메시지가 바로 읽히고, 선택한 경로가 맵에서 강조됩니다.</figcaption></figure>
+    <figure><img src="audit-screenshots/04-rework.jpg" alt="Rework 탭"><figcaption><b>Rework</b>"1% (1/99)"로 표시되지만 Findings는 "11.1%"입니다(BUG-04). 이전 탭(Variants) 강조가 남아 있습니다.</figcaption></figure>
+    <figure><img src="audit-screenshots/05-handovers.jpg" alt="Hand-over 네트워크"><figcaption><b>Hand-overs</b>자원 33명(shared ID)이 한 화면에 그려져 읽을 수 없습니다. 역할(Stage Manager, FOH Engineer 등) 단위로 묶은 보기가 필요합니다.</figcaption></figure>
+    <figure><img src="audit-screenshots/06-replay-error.jpg" alt="Replay 오류"><figcaption><b>Replay Play 오류 (BUG-01)</b>재생 중 하단에 계산 오류가 뜨고 맵에 케이스 토큰이 나타나지 않습니다.</figcaption></figure>
+    <figure><img src="audit-screenshots/19-replay-scrub-ok.jpg" alt="Replay 수동 이동 정상"><figcaption><b>Replay 슬라이더 수동 이동</b>슬라이더를 직접 옮기면 정상 작동합니다(48건 표시). 시연은 이 방식으로 하세요.</figcaption></figure>
+    <figure><img src="audit-screenshots/07-design-badge-overlap.jpg" alt="Design 하단 버튼 가림"><figcaption><b>Design 하단</b>Netlify 배지가 "Assess and plan rollout" 버튼을 가립니다(BUG-05). 7단계 입력 폼은 논리적이지만 한 화면에 너무 깁니다.</figcaption></figure>
+    <figure><img src="audit-screenshots/08-bpmn-compare.jpg" alt="BPMN 비교"><figcaption><b>Model · Compare</b>As-is BPMN이 Fit 상태에서 너무 작습니다. 오른쪽 관측 맵과 무엇이 다른지 표시되지 않아 비교 메시지가 약합니다.</figcaption></figure>
+    <figure><img src="audit-screenshots/09-implementation.jpg" alt="Implementation"><figcaption><b>Implementation</b>로그 기반 빈도·서비스 시간과 사용자 평가를 분리한 구조가 좋습니다. 점수 산식(Denominators)도 공개되어 있습니다.</figcaption></figure>
+    <figure><img src="audit-screenshots/10-monitor-kpi.jpg" alt="Monitor KPI"><figcaption><b>Monitor KPI</b>Design에서 정한 목표(≤5%)가 "off target"으로 바로 보입니다. 다만 핵심 문제인 <b>무대 정시 준비율 51.5%</b>가 다른 KPI와 같은 크기로 묻혀 있고, N/A 카드 2개가 자리를 차지합니다.</figcaption></figure>
+    <figure><img src="audit-screenshots/11-drift.jpg" alt="Transition drift"><figcaption><b>Transition drift</b>기간 비교 표는 정상입니다. 표본이 4~9건인 행도 큰 변화로 정렬되므로 n이 작은 행은 흐리게 표시하는 편이 좋습니다.</figcaption></figure>
+    <figure><img src="audit-screenshots/12-whatif-gates.jpg" alt="What-if 게이트"><figcaption><b>What-if (게이트 3→4)</b>모델 결과에 "modeled" 표시가 붙고, 관측 평균 대기 1.5분이 함께 표시됩니다. 시연에 가장 쓰기 좋은 화면입니다.</figcaption></figure>
+    <figure><img src="audit-screenshots/13-festival-overview.jpg" alt="Festival overview"><figcaption><b>Festival overview</b>3개 프로세스를 나란히 보는 구조는 좋습니다. 다만 "무엇이 가장 큰 문제인가"를 말해 주는 문장이 없습니다.</figcaption></figure>
+    <figure><img src="audit-screenshots/14-audience-chart.jpg" alt="관객 입장 차트"><figcaption><b>관객 입장 차트</b>x축에 날짜가 없어 이틀 데이터가 하루처럼 보입니다. 밤사이 빈 구간이 평균에 들어가 "21.74 cases/bucket"이 실제 피크(약 230/시간)를 크게 과소 표현합니다.</figcaption></figure>
+    <figure><img src="audit-screenshots/15-stage-equipment-link.jpg" alt="Stage-Equipment 연계"><figcaption><b>Stage ↔ Equipment</b>공연별 장비 준비와 무대 준비를 한 타임라인에 보여 줍니다. 이 앱만의 강점이지만 개별 공연을 하나씩 클릭해야 합니다.</figcaption></figure>
+    <figure><img src="audit-screenshots/16-export.jpg" alt="Evidence Export"><figcaption><b>Evidence Export</b>개발자용 문구와 내부 ID가 노출됩니다(BUG-07).</figcaption></figure>
+    <figure><img src="audit-screenshots/17-csv-timestamp-error.jpg" alt="CSV 날짜 오류"><figcaption><b>CSV 업로드 오류</b><code>2026-08-01 10:00:00</code> 형식을 전부 거부합니다(BUG-03). 고치는 방법이 화면에 안내되지 않습니다.</figcaption></figure>
+    <figure><img src="audit-screenshots/18-mobile.jpg" alt="모바일 화면"><figcaption><b>모바일 375px</b>사이드바가 본문을 덮고 가로가 잘립니다. 제출용으로는 데스크톱 전용이라고 명시하는 정도면 충분합니다.</figcaption></figure>
+  </div>
+</section>
+
+<section id="pi">
+  <h2>Process Intelligence 8문항 · 실제 사이트로 답할 수 있는가</h2>
+  <p class="note">아래 숫자는 Festival Stage &amp; Technical Operations(99건) 기준이며, 8번만 Audience Entry(600건)입니다. <span class="chip c-obs">관측</span>은 로그에서 측정한 값, <span class="chip c-part">모델</span>은 시뮬레이션 추정값, <span class="chip c-nt">입력</span>은 사용자 가정에 따라 달라지는 값입니다. 데이터 자체가 합성 데이터라서 "관측"도 생성기가 만든 값이라는 한계가 있습니다.</p>
+  <div class="tbl"><table>
+    <thead><tr><th>#</th><th>질문</th><th>사이트에서 얻은 답</th><th>근거 화면</th><th>구분</th><th>답변 가능</th></tr></thead>
+    <tbody>
+      <tr><td class="num">1</td><td>실제 업무 순서</td><td>Stage Handover → Stage Setup → (Line Check, 50.5%) → Technical Check → (Troubleshooting ↔ Recheck, 11.1%) → Stage Ready → Performance Start → End</td><td>Frequency, Patterns</td><td><span class="chip c-obs">관측</span></td><td><span class="chip c-pass">예</span></td></tr>
+      <tr><td class="num">2</td><td>가장 잦은 경로</td><td>Line Check 없는 경로 45.5%(45건), Line Check 포함 43.4%(43건). 두 경로 합계 88.9%</td><td>Variants</td><td><span class="chip c-obs">관측</span></td><td><span class="chip c-pass">예</span></td></tr>
+      <tr><td class="num">3</td><td>오래 걸리는 구간</td><td>Handover→Setup 대기 9.52분, Setup 작업 8.87분, 무대 준비 평균 23.25분, <b>정시 준비율 51.5%</b>. 자동 Finding 1순위는 공연 시간(32.11분)이라 오해를 부름</td><td>Performance, Monitor</td><td><span class="chip c-obs">관측</span></td><td><span class="chip c-part">부분</span></td></tr>
+      <tr><td class="num">4</td><td>반복되는 업무</td><td>Troubleshooting→Recheck 11건(11.1%), 그중 1건(PERF-D2-CLUB-02)은 3회 반복</td><td>Rework, Patterns</td><td><span class="chip c-obs">관측</span></td><td><span class="chip c-pass">예</span></td></tr>
+      <tr><td class="num">5</td><td>담당자 간 인계</td><td>FOH Engineer → Stage Manager가 가장 잦음(CLUB-L 21회, CLUB-E 20회). 자원 33명, 인계 375회. 역할 단위 요약 없음</td><td>Hand-overs</td><td><span class="chip c-obs">관측</span></td><td><span class="chip c-part">부분</span></td></tr>
+      <tr><td class="num">6</td><td>계획 vs 실제</td><td>571개 관측 전이 모두 As-is BPMN이 허용(위반 0). 적합도 점수와 차이 강조 표시는 없음</td><td>Model · Activity mapping</td><td><span class="chip c-obs">관측</span> vs 모델</td><td><span class="chip c-part">부분</span></td></tr>
+      <tr><td class="num">7</td><td>개선 방법</td><td>Finding → 개선 레버(규칙 기반 추천) → To-be BPMN → 자동화 평가 → 실행 계획 흐름이 작동</td><td>Design, Model, Implementation</td><td><span class="chip c-nt">입력</span></td><td><span class="chip c-pass">예</span></td></tr>
+      <tr><td class="num">8</td><td>개선 효과</td><td>게이트 3→4: 평균 대기 1.33분 → 16.3초, p95 5.08 → 1.7분. 관측 평균 대기는 1.5분. ROI는 사용자 입력값 기준(예시 −33.5%)</td><td>Refine, Implementation</td><td><span class="chip c-part">모델</span></td><td><span class="chip c-pass">예</span></td></tr>
+    </tbody>
+  </table></div>
+</section>
+
+<section id="validity">
+  <h2>분석 결과의 타당성과 검증 한계</h2>
+  <h3>검증한 계산 (모두 일치)</h3>
+  <ul class="tight">
+    <li>Variants: 45+43+7+3+1 = 99건. Line Check 50건 = Variant 2 + 3, Troubleshooting 11건 = Variant 3 + 4 + 5</li>
+    <li>Troubleshooting 13회 = 10건×1회 + 1건×3회</li>
+    <li>업로드 CSV: 검토→승인 (40분 + 65분)/2 = 52.5분 · XES: Check→Approve (20분 + 40분)/2 = 30분</li>
+    <li>자동화 점수: 기회 = (99/99 + 6.48h/14.63h)/2 = 72.1, 적합도 = (4+3+3)/15 = 66.7, 종합 69.4</li>
+    <li>ROI: 100건 × 0.5 × (235.5−60)초 ≈ 2.44h × 30,000원 ≈ 73,114원, 순이익 −36,886원, ROI −33.5%</li>
+    <li>BPMN 적합: 670 스텝 − 99 케이스 = 571 전이, 모두 검사됨</li>
+  </ul>
+  <h3>Process Mining 관점의 문제</h3>
+  <div class="two">
+    <div class="panel"><h4>1. 자동 Finding의 우선순위가 비즈니스 문제와 어긋남</h4><p>최상위 "Slow transition"이 Performance Start→End(32분)인데, 이것은 공연 자체 시간이지 병목이 아닙니다. 그런데도 "인계 지연·대기열을 검토하라"는 다음 단계가 붙어 있습니다. 반면 가장 중요한 <b>정시 준비율 51.5%</b>는 Monitor에만 있고 Findings에는 없습니다. 비가치 구간(공연 진행)은 병목 후보에서 빼야 합니다.</p></div>
+    <div class="panel"><h4>2. 적합성 검사가 사실상 항상 100%</h4><p>합성 로그가 같은 BPMN에서 생성되어 위반이 0건입니다. "계획과 실제가 어떻게 다른가"에 대한 시연 메시지가 약합니다. 적합도(fitness)나 정밀도(precision) 같은 표준 지표도 없습니다. 발표에서 이 한계를 먼저 말하는 편이 안전합니다.</p></div>
+    <div class="panel"><h4>3. 일반 큐 모델이 무대 운영에 맞지 않음</h4><p>세 무대(MAIN/CLUB/RIVER)는 각자 크루가 따로 움직이는데, 일반 모델은 전체를 하나의 FCFS 대기열로 묶습니다. 서버 1개 기준값(평균 대기 1.62분)은 실제 데이터와 맞춰 본 값이 아닙니다. 축제 게이트 모델은 모델 기준값 1.33분과 관측 1.5분(약 11% 차이)을 함께 보여 줘서 훨씬 낫습니다. 이 차이를 숫자로 표시하면 신뢰도가 올라갑니다.</p></div>
+    <div class="panel"><h4>4. 처리량·자원 지표의 왜곡</h4><p>"21.74 cases/bucket"은 밤사이 빈 시간대를 포함한 평균이라 실제 피크(약 230/시간)를 과소 표현합니다. Resource utilization과 Work outside shifts는 교대 정보가 없어 N/A인데, 대표 사례 화면에 빈 카드로 남아 있습니다.</p></div>
+    <div class="panel"><h4>5. Drift의 작은 표본</h4><p>4건 대 9건 같은 행이 "Largest change" 상단에 옵니다. 화면에 "기술적 변화일 뿐 유의성 아님"이라고 적혀 있어 정직하지만, n&lt;10인 행은 흐리게 처리하는 편이 좋습니다.</p></div>
+    <div class="panel"><h4>잘 된 점</h4><ul><li>모든 수치에 n과 정의가 붙어 있음</li><li>관측(observed)과 모델(modeled)을 일관되게 구분함</li><li>오류 행을 조용히 버리지 않고 명시적 동의를 받음</li><li>공연 ID로 무대와 장비를 연결하고 "인과관계는 아님"이라고 밝힘</li></ul></div>
+  </div>
+</section>
+
+<section id="ux">
+  <h2>UI/UX 평가</h2>
+  <div class="tbl"><table>
+    <thead><tr><th>질문</th><th>평가</th><th>근거</th></tr></thead>
+    <tbody>
+      <tr><td>첫 화면에서 목적·사용법을 이해할 수 있는가</td><td><span class="chip c-part">부분</span></td><td>목적 문장은 명확합니다. 그러나 Festival 사례로 가는 길이 메인 버튼이 아니고, 8개 질문 목록은 데이터를 로드하기 전에는 눌러도 아무 일이 일어나지 않습니다.</td></tr>
+      <tr><td>무엇부터 해야 하는지 명확한가</td><td><span class="chip c-pass">예</span></td><td>데이터가 없을 때 모든 메뉴가 "Choose data"로 안내합니다. 1→6 번호 사이드바도 순서를 잘 보여 줍니다.</td></tr>
+      <tr><td>메뉴와 분석 기능이 자연스럽게 연결되는가</td><td><span class="chip c-pass">예</span></td><td>"Design an improvement", "Track in Monitor" 같은 다음 단계 버튼이 있고, Design 목표가 Monitor에 실제로 반영됩니다.</td></tr>
+      <tr><td>그래프가 중요한 정보를 강조하는가</td><td><span class="chip c-part">부분</span></td><td>Performance 색상 강조는 있으나 가장 빨간 구간이 공연 시간입니다. Hand-over 그래프는 판독이 불가능합니다.</td></tr>
+      <tr><td>그래프와 KPI가 비즈니스 문제를 설명하는가</td><td><span class="chip c-part">부분</span></td><td>정시 준비율 51.5%라는 핵심 문제가 다른 KPI 사이에 묻혀 있습니다.</td></tr>
+      <tr><td>숫자의 의미와 산출 근거가 설명되는가</td><td><span class="chip c-pass">예</span></td><td>n값, 정의, ⓘ 설명이 거의 모든 숫자에 있습니다. 오히려 설명이 너무 많은 편입니다.</td></tr>
+      <tr><td>정보가 지나치게 많은가</td><td><span class="chip c-fail">예, 많음</span></td><td>Design은 7단계 폼과 자원 33개 칩이 한 화면에 있습니다. Analysis는 4개 Finding 카드가 7개 탭 모두에서 반복됩니다.</td></tr>
+      <tr><td>불필요하거나 중복된 기능이 있는가</td><td><span class="chip c-part">일부</span></td><td>Value–effort 사분면이 Implementation과 Refine에 중복됩니다. "Design an improvement" 버튼이 화면마다 4~5개 있습니다.</td></tr>
+      <tr><td>영어에 익숙하지 않은 사용자도 쓸 수 있는가</td><td><span class="chip c-fail">아니오</span></td><td>"inter-event gap", "matched start", "nonnegative gap" 같은 전문용어 문장이 길게 이어집니다.</td></tr>
+      <tr><td>한/영 전환 기능이 필요한가</td><td><span class="chip c-pass">필요</span></td><td>아래 <a href="#ko">한국어 지원</a> 참조. 오늘은 전체 번역보다 핵심 라벨만 바꾸는 것을 권장합니다.</td></tr>
+      <tr><td>2~3분 영상으로 핵심 가치를 전달할 수 있는가</td><td><span class="chip c-part">조건부</span></td><td>게이트 What-if와 Stage↔Equipment 연계는 강력한 장면입니다. Replay 자동재생은 피해야 합니다.</td></tr>
+    </tbody>
+  </table></div>
+</section>
+
+<section id="keep">
+  <h2>유지할 기능과 개선할 기능</h2>
+  <div class="two">
+    <div class="panel"><h4>유지 (차별점)</h4><ul>
+      <li>근거 케이스 연결: 모든 숫자에서 실제 케이스로 이동</li>
+      <li>관측/모델 구분 표기와 n값 표시</li>
+      <li>Design → Monitor 목표 연동</li>
+      <li>Activity mapping과 순서 검사</li>
+      <li>축제 게이트 What-if (관측값 병기)</li>
+      <li>Stage ↔ Equipment 공연별 타임라인</li>
+      <li>데이터 검증(오류 행 명시적 제외)</li>
+      <li>BPMN To-be 편집과 리비전 저장</li>
+    </ul></div>
+    <div class="panel"><h4>개선</h4><ul>
+      <li>Replay 자동재생 (P0)</li>
+      <li>Findings 우선순위: 공연 시간 제외, 정시 준비율 추가</li>
+      <li>Hand-over 역할 단위 보기</li>
+      <li>Festival overview에 "핵심 문제 3줄" 요약</li>
+      <li>Stage↔Equipment 집계 (무대 지연 중 장비 지연 동반 비율)</li>
+      <li>날짜 형식 허용 범위 확대</li>
+      <li>N/A KPI 카드 숨김</li>
+      <li>Export 문구 정리, CSV 값 반올림</li>
+    </ul></div>
+  </div>
+</section>
+
+<section id="ko">
+  <h2>한국어 지원 필요성과 권장 방식</h2>
+  <p><b>필요합니다.</b> 평가자와 시연 대상이 한국어 사용자이고, 현재 UI는 전문용어가 많은 영어 문장 위주입니다. 다만 오늘 전체를 번역하면 레이아웃이 깨지거나 의미가 틀릴 위험이 큽니다. 단계별로 권장합니다.</p>
+  <div class="tbl"><table>
+    <thead><tr><th>단계</th><th>범위</th><th>방식</th><th>소요</th></tr></thead>
+    <tbody>
+      <tr><td><span class="chip c-p0">오늘</span></td><td>사이드바 6단계, Analysis 7개 탭, Festival KPI 이름</td><td>병기: "Analysis · 분석", "Rework · 재작업". 용어는 영어를 유지해 PM 교재와 맞춤</td><td>1시간</td></tr>
+      <tr><td><span class="chip c-p0">오늘</span></td><td>첫 화면 "시작 가이드" 패널 1개</td><td>한국어 3단계: ① Festival 샘플 열기 ② 정시 준비율 확인 ③ 게이트 What-if</td><td>30분</td></tr>
+      <tr><td><span class="chip c-p1">권장</span></td><td>Findings 제목, 오류 메시지</td><td>짧은 한국어 요약 한 줄을 위에 추가하고 영어 원문은 유지</td><td>2~3시간</td></tr>
+      <tr><td><span class="chip c-p2">향후</span></td><td>전체 UI</td><td>사전(JSON) 기반 i18n과 KO/EN 토글, 숫자·날짜 로캘 포맷</td><td>수일</td></tr>
+    </tbody>
+  </table></div>
+</section>
+
+<section id="beforeafter">
+  <h2>수정 전후 UI 구성 제안</h2>
+  <h3>① 첫 화면</h3>
+  <div class="two">
+    <div class="panel"><h4>현재</h4><div class="mock">[Explore a sample process]  ← Order 3건
+[Upload your log]
+Choose your data
+  Order | Festival(3) | Upload
+Questions you can answer (클릭 불가)</div></div>
+    <div class="panel"><h4>제안</h4><div class="mock">[▶ 축제 운영 사례로 시작]  ← Stage 로드
+[내 로그 업로드 (CSV/XES)]
+시작 가이드 · 3단계
+  1 흐름 보기  2 문제 찾기  3 개선 시뮬레이션
+작은 예제: Order Processing</div></div>
+  </div>
+  <h3>② Analysis 상단 요약 바</h3>
+  <div class="two">
+    <div class="panel"><h4>현재</h4><div class="mock">Process Explorer
+[탭 7개]           [Design an improvement]
+맵 ……  | Findings 4개 (모든 탭 동일)
+          1. Perf Start→End 32.11 min</div></div>
+    <div class="panel"><h4>제안</h4><div class="mock">핵심 발견 (관측)
+ ● 정시 준비 51.5%  ● 재점검 11.1%
+ ● 인계 대기 Handover→Setup 9.5분
+[탭 7개]
+맵 …… | 이 탭에 해당하는 Finding만</div></div>
+  </div>
+  <h3>③ Festival overview</h3>
+  <div class="two">
+    <div class="panel"><h4>현재</h4><div class="mock">[Stage 카드] [Audience 카드] [Equip 카드]
+관객 입장 차트 (날짜 없음)
+공연 목록 → 하나씩 클릭</div></div>
+    <div class="panel"><h4>제안</h4><div class="mock">이번 축제의 핵심 문제
+ "공연 2건 중 1건이 준비 지연,
+  장비 지연이 동반된 경우는 n건"
+[2×2: 무대 지연 × 장비 지연]
+3개 카드 → 차트 (날짜 축) → 공연 목록</div></div>
+  </div>
+</section>
+
+<section id="priority">
+  <h2>수정 우선순위</h2>
+  <h3>제출 전 반드시 수정 (P0)</h3>
+  <div class="tbl"><table>
+    <thead><tr><th>#</th><th>내용</th><th>예상</th></tr></thead>
+    <tbody>
+      <tr><td class="num">1</td><td>Replay Play 오류 수정. 안 되면 Play 버튼 숨김 (BUG-01)</td><td class="num">30–60분</td></tr>
+      <tr><td class="num">2</td><td>Design Finding의 <code>stage_recheck_rate … 11.11111111111111 %</code>를 표시 이름과 소수 1자리로 (BUG-02)</td><td class="num">15분</td></tr>
+      <tr><td class="num">3</td><td>Export의 개발자 문구, "UI fixture CSV", 내부 모델 ID 라벨 정리 (BUG-07)</td><td class="num">15분</td></tr>
+      <tr><td class="num">4</td><td>메인 CTA를 Festival 사례로 변경, 한국어 시작 가이드 패널 추가</td><td class="num">45분</td></tr>
+      <tr><td class="num">5</td><td>Netlify 배지 끄기(사이트 설정) 또는 토스트 위치 이동 (BUG-05)</td><td class="num">10분</td></tr>
+    </tbody>
+  </table></div>
+  <h3>권장 (P1)</h3>
+  <ul class="tight">
+    <li>Findings에서 Performance Start→End 같은 비가치 구간 제외, 정시 준비율 Finding 추가</li>
+    <li>Findings의 "repeated steps" 이름 변경 (BUG-04)</li>
+    <li>CSV 날짜 <code>YYYY-MM-DD HH:MM:SS</code> 허용, 오류 문구에 예시 추가, 차단 상태에서 "Loaded" 토스트 제거 (BUG-03)</li>
+    <li>사이드바·탭 한국어 병기</li>
+    <li>N/A KPI 카드 숨김, 처리량 KPI를 "피크 시간 처리량"으로 교체, 차트 x축에 날짜 추가</li>
+    <li>Hand-over 역할 단위 보기 (resource_role로 묶기)</li>
+    <li>새로고침 시 데이터 유실 안내 또는 세션 복원 (BUG-06)</li>
+  </ul>
+  <h3>향후 (P2)</h3>
+  <ul class="tight">
+    <li>전체 i18n 토글, 반응형(1000px 이하) 레이아웃, 접근성 이름</li>
+    <li>적합도(fitness/precision) 지표와 BPMN 위 편차 오버레이</li>
+    <li>무대별 큐 모델(MAIN/CLUB/RIVER 분리), 모델 기준값과 관측값 차이 표시</li>
+    <li>Drift 소표본 행 흐리게 처리, ROI 다기간(회수 기간) 계산</li>
+    <li>CSV <code>case_keys</code> 열을 별도 파일로 분리</li>
+  </ul>
+</section>
+
+<section id="demo">
+  <h2>2~3분 시연 대본 (현재 버전 기준)</h2>
+  <ol class="script">
+    <li><span class="t">0:00–0:15</span><span>첫 화면. "이벤트 로그로 실제 업무 흐름을 찾고 개선을 설계하는 도구"라고 한 문장으로 소개</span></li>
+    <li><span class="t">0:15–0:45</span><span>Festival Stage 로드 → Frequency 맵 → Variants: "상위 2개 경로가 89%, 차이는 Line Check 여부"</span></li>
+    <li><span class="t">0:45–1:10</span><span>Monitor KPI: <b>정시 준비율 51.5%</b>를 문제로 제시 → Performance 맵에서 Handover→Setup 9.5분 지적</span></li>
+    <li><span class="t">1:10–1:30</span><span>Rework: Troubleshooting↔Recheck 루프 11건, 3회 반복 사례 1건 클릭</span></li>
+    <li><span class="t">1:30–1:50</span><span>Festival overview → PERF-D1-RIVER-06: 장비 1건 지연과 무대 지연을 한 타임라인으로 보여 줌</span></li>
+    <li><span class="t">1:50–2:30</span><span>Process를 Audience로 바꾸고 Refine에서 게이트 3→4 실행: "모델상 평균 대기 1.33분 → 16초. 관측값은 1.5분이고 이것은 추정치"</span></li>
+    <li><span class="t">2:30–2:50</span><span>Design 목표(재점검 ≤5%)가 Monitor에 off target으로 표시되는 것으로 사이클을 닫고 Evidence Export로 마무리</span></li>
+  </ol>
+  <p class="note">Replay는 Play를 누르지 말고 슬라이더를 직접 끌어서 보여 주세요. 촬영 중에는 새로고침하지 마세요.</p>
+</section>
+
+<section id="nt">
+  <h2>NOT TESTED</h2>
+  <ul class="tight">
+    <li>실제 파일 다운로드 저장(BPMN 2.0 Export, 나머지 CSV 7종): 다운로드는 허가 대상이라 실행하지 않았습니다. JSON과 KPI CSV는 페이지 안에서 다운로드를 가로채 내용만 확인했습니다.</li>
+    <li>Import As-is BPMN, Re-import edited file</li>
+    <li>Rollout plan 생성·편집 ("Create rollout plan", "Send to rollout plan")</li>
+    <li>Throughput 탭, Bucket 변경, KPI "show cases" 증거 패널</li>
+    <li>Equipment &amp; Technical Readiness 프로세스 단독 분석</li>
+    <li>새로고침 후 같은 데이터를 재로드했을 때 설계·목표 복원</li>
+    <li>XES 용량 한계(8 MiB, 50,000 events), 대용량 CSV 성능</li>
+    <li>Festival case-study fields 매핑, "Apply Festival case-study rules" 옵션</li>
+    <li>Safari·Firefox 호환성 (Chromium 계열 내장 브라우저만 사용)</li>
+    <li>"For developers: interface test log" 링크</li>
+  </ul>
+</section>
+
+</div>
