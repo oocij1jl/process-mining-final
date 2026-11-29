@@ -36,6 +36,7 @@ export interface DisplayStats {
   totalEdges: number;
   shownTerminal: number;
   totalTerminal: number;
+  hiddenNodes?: number;
 }
 
 export interface DfgGraphOptions {
@@ -156,11 +157,24 @@ export const fmtGap = (g: GapSummary | undefined) => (g ? fmtMinutes(g.meanMin) 
  * Hand-over network spec. `focus` and `minCount` are DISPLAY filters only:
  * counts are the engine's values for the whole analysis scope.
  */
+/** Stable display colours for resource roles (presentation only). */
+const ROLE_PALETTE = ['#0ea5e9', '#8b5cf6', '#f59e0b', '#10b981', '#ef4444', '#6366f1', '#ec4899', '#14b8a6', '#84cc16', '#f97316', '#64748b', '#a855f7'];
+export function roleColors(ra: ResourceAnalysis): Map<string, string> {
+  const roles = [...new Set(ra.resources.flatMap((r) => r.roles))].sort();
+  return new Map(roles.map((r, i) => [r, ROLE_PALETTE[i % ROLE_PALETTE.length]!]));
+}
+export function roleLabel(role: string): string {
+  const t = role.replace(/[_-]+/g, ' ').trim();
+  return t ? t[0]!.toUpperCase() + t.slice(1) : role;
+}
+
 export function handoffGraph(ra: ResourceAnalysis, focus: ReadonlySet<string>, minCount: number, highlight?: Highlight | null) {
+  const colors = roleColors(ra);
   const connected = new Set(ra.handoffs.flatMap((h) => [h.from, h.to]));
   const byFocus = focus.size ? ra.handoffs.filter((h) => focus.has(h.from) || focus.has(h.to)) : ra.handoffs;
   const edgesShown = byFocus.filter((h) => h.count >= minCount);
-  const visible = focus.size ? new Set([...focus, ...edgesShown.flatMap((h) => [h.from, h.to])]) : null;
+  // With a focus or an active display threshold, only resources that still have a visible arrow are drawn.
+  const visible = focus.size || minCount > 1 ? new Set([...focus, ...edgesShown.flatMap((h) => [h.from, h.to])]) : null;
   const hl = highlight && (highlight.nodes.size || highlight.edges.size) ? highlight : null;
   const nodes: GraphNodeSpec[] = ra.resources
     .filter((r) => !visible || visible.has(r.resource))
@@ -169,7 +183,8 @@ export function handoffGraph(ra: ResourceAnalysis, focus: ReadonlySet<string>, m
       label: resourceLabel(r.resource),
       kind: 'resource',
       primary: `${r.instances} steps`,
-      secondary: `${plural(r.distinctCases, 'case')}${r.roles.length ? ` · ${r.roles.join(', ')}` : ''}`,
+      secondary: `${plural(r.distinctCases, 'case')}${r.roles.length ? ` · ${r.roles.map(roleLabel).join(', ')}` : ''}`,
+      accent: r.roles.length === 1 ? colors.get(r.roles[0]!) : undefined,
       isolated: !connected.has(r.resource),
       dim: !!hl && !hl.nodes.has(rNode(r.resource)),
       highlight: !!hl && hl.nodes.has(rNode(r.resource)),
@@ -178,5 +193,12 @@ export function handoffGraph(ra: ResourceAnalysis, focus: ReadonlySet<string>, m
     const id = hEdge(h.from, h.to);
     return { id, source: rNode(h.from), target: rNode(h.to), count: h.count, dim: !!hl && !hl.edges.has(id), highlight: !!hl && hl.edges.has(id) };
   });
-  return { nodes, edges, stats: { shownEdges: edgesShown.length, totalEdges: ra.handoffs.length, shownTerminal: 0, totalTerminal: 0 } };
+  return { nodes, edges, stats: { shownEdges: edgesShown.length, totalEdges: ra.handoffs.length, shownTerminal: 0, totalTerminal: 0, hiddenNodes: ra.resources.length - nodes.length } };
+}
+
+/** Display threshold that keeps roughly the `keep` most frequent hand-over pairs (presentation only). */
+export function readableHandoffThreshold(ra: ResourceAnalysis, keep = 24): number {
+  if (ra.handoffs.length <= keep + 6) return 1;
+  const counts = ra.handoffs.map((h) => h.count).sort((a, b) => b - a);
+  return Math.max(1, counts[keep - 1] ?? 1);
 }

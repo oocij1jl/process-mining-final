@@ -23,7 +23,7 @@ export const PAGES: PageMeta[] = [
   { id: 'implementation', label: 'Implementation', purpose: 'Automation, ROI and rollout', phase: '4', icon: 'rocket' },
   { id: 'monitor', label: 'Monitor & Control', purpose: 'Targets, trends and change', phase: '5', icon: 'pulse' },
   { id: 'refine', label: 'Refine & Improve', purpose: 'What-if scenarios and priorities', phase: '6', icon: 'flask' },
-  { id: 'festival', label: 'Festival overview', purpose: 'Stage, Audience and Equipment side by side', icon: 'music' },
+  { id: 'festival', label: 'Festival Overview', purpose: 'Main operational problems of the Festival case study', icon: 'music' },
   { id: 'export', label: 'Evidence Export', purpose: 'Download results and history', icon: 'download' },
 ];
 
@@ -97,8 +97,8 @@ export function Sidebar({ page, navigate, open, onClose }: { page: PageId; navig
   };
   const groups: { group: string; items: PageMeta[] }[] = [
     { group: '', items: PAGES.filter((p) => p.id === 'overview') },
-    { group: 'BPM lifecycle', items: PAGES.filter((p) => p.phase) },
     ...(state.dataset?.festival ? [{ group: 'Case study', items: PAGES.filter((p) => p.id === 'festival') }] : []),
+    { group: 'BPM lifecycle', items: PAGES.filter((p) => p.phase) },
     { group: 'Evidence', items: PAGES.filter((p) => p.id === 'export') },
   ];
   return (
@@ -292,18 +292,20 @@ export function ScopeBar({ onMenu, navigate }: { onMenu: () => void; navigate: (
 
 export function Toasts() {
   const { state, dispatch } = useStore();
-  // Each toast dismisses itself 4.5 s after it appears.
+  // Each toast dismisses itself 3.5 s after it appears. Shown at the top centre so it never covers
+  // page buttons at the bottom right (or a hosting badge placed there).
   useEffect(() => {
-    const timers = state.toasts.map((t) => setTimeout(() => dispatch({ type: 'DISMISS_TOAST', id: t.id }), 4500));
+    const timers = state.toasts.map((t) => setTimeout(() => dispatch({ type: 'DISMISS_TOAST', id: t.id }), 3000));
     return () => timers.forEach(clearTimeout);
   }, [state.toasts, dispatch]);
   return (
-    <div className="pointer-events-none fixed bottom-4 right-4 z-[60] flex w-80 max-w-[calc(100vw-2rem)] flex-col gap-2" aria-live="polite">
+    <div className="pointer-events-none fixed left-1/2 top-14 z-[60] flex w-96 max-w-[calc(100vw-2rem)] -translate-x-1/2 flex-col gap-2" aria-live="polite">
       {state.toasts.map((t) => (
         <div
           key={t.id}
           className={cx(
-            'pointer-events-auto rounded-lg border px-3 py-2 text-[13px] shadow-lg',
+            // Click-through: a toast never blocks the control underneath it; only × is clickable.
+            'pointer-events-none rounded-lg border px-3 py-2 text-[13px] shadow-lg',
             t.tone === 'success' && 'border-emerald-200 bg-emerald-50 text-emerald-900',
             t.tone === 'info' && 'border-slate-200 bg-white text-slate-800',
             t.tone === 'warning' && 'border-amber-200 bg-amber-50 text-amber-900',
@@ -312,7 +314,7 @@ export function Toasts() {
         >
           <div className="flex items-start justify-between gap-2">
             <span>{t.message}</span>
-            <button type="button" className="text-slate-400 hover:text-slate-700" onClick={() => dispatch({ type: 'DISMISS_TOAST', id: t.id })} aria-label="Dismiss">
+            <button type="button" className="pointer-events-auto text-slate-400 hover:text-slate-700" onClick={() => dispatch({ type: 'DISMISS_TOAST', id: t.id })} aria-label="Dismiss">
               <Icon name="x" className="h-3.5 w-3.5" />
             </button>
           </div>

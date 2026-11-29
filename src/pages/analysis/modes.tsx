@@ -4,8 +4,9 @@ import type { DFG, Variant } from '../../contracts';
 import type { EventWindow, ReplayFrame, ReplayIndex } from '../../v03-contracts';
 import { callEngine, hasCapability } from '../../adapters/engineAdapter';
 import { useAnalysis } from '../../state/analysis';
-import { useWorkspace } from '../../state/store';
-import { fmtInstant, fmtNumber, fmtShare, plural } from '../../lib/format';
+import { useStore, useWorkspace } from '../../state/store';
+import { fmtInstant, fmtNumber, fmtShare, fmtValue, plural } from '../../lib/format';
+import { kpiName } from '../../lib/kpiCatalog';
 import { Icon } from '../../components/icons';
 import { Badge, Button, EngineGate, InfoTip, Meter, Metric, SectionLabel, Select, Unavailable, cx } from '../../components/ui';
 import { CaseList, findingRule } from './inspector';
@@ -58,14 +59,30 @@ export function VariantList({ variants, selected, onSelect }: { variants: Varian
 /* ------------------------------ Rework ------------------------------ */
 
 export function ReworkPanel({ dfg, onPick, onSelectActivity }: { dfg: DFG | null; onPick: (k: string) => void; onSelectActivity: (a: string) => void }) {
-  const { activityEvidence, findings } = useAnalysis();
+  const { activityEvidence, findings, kpis } = useAnalysis();
+  const { state } = useStore();
   const loops = dfg?.edges.filter((e) => e.from === e.to) ?? [];
+  const festivalKpiId = state.dataset?.festival ? ({ stage: 'stage_recheck_rate', equipment: 'equipment_inspection_rework_rate' } as Record<string, string>)[state.view.processKey ?? ''] : undefined;
+  const festivalKpi = festivalKpiId && kpis?.status === 'ok' ? kpis.data.find((m) => m.id === festivalKpiId) : undefined;
+  const festivalBlock = festivalKpi && festivalKpi.value !== null && (
+    <div className="space-y-2 rounded-lg border border-amber-200 bg-amber-50/50 px-3 py-2.5">
+      <div className="flex items-baseline justify-between gap-2">
+        <span className="text-[12px] font-semibold uppercase tracking-[0.05em] text-amber-800">Festival rework rule</span>
+        <span className="text-lg font-semibold text-slate-900 tabular">{fmtValue(festivalKpi.value, festivalKpi.unit)}</span>
+      </div>
+      <div className="text-[13px] font-medium text-slate-800">{kpiName(festivalKpi.id)} · {festivalKpi.caseKeys.length} of {festivalKpi.n} cases</div>
+      <p className="text-[11.5px] leading-snug text-slate-600">{festivalKpi.definition}</p>
+      <CaseList caseKeys={festivalKpi.caseKeys} onPick={onPick} limit={6} label="Cases under this rule" />
+    </div>
+  );
   const reworkFinding = findings?.status === 'ok' ? findings.data.find((f) => findingRule(f) === 'rework') : undefined;
   if (activityEvidence?.status === 'ok') {
     const ae = activityEvidence.data;
     const rows = ae.activities.filter((x) => x.extraOccurrenceCount > 0).sort((a, b) => b.extraOccurrenceCount - a.extraOccurrenceCount);
     return (
       <div className="space-y-4">
+        {festivalBlock}
+        {festivalBlock && <SectionLabel>Same activity recorded more than once (generic rule)</SectionLabel>}
         <div className="grid grid-cols-3 gap-3 rounded-lg bg-slate-50 px-3 py-2.5">
           <Metric label="Cases repeating a step" value={ae.repeatRatePct === null ? 'N/A' : `${fmtNumber(ae.repeatRatePct, 1)}%`} sub={`${ae.repeatedCaseKeys.length} of ${ae.discoveredCases}`} />
           <Metric label="Extra repeats" value={ae.extraOccurrenceCount} />
@@ -254,11 +271,18 @@ export function ReplayBar({ variants, onFrame }: { variants: Variant[]; onFrame:
     setWin(obs);
     setCursor(obs ? obs.startMs : null);
     setPlaying(false);
+    // Default speed: the whole observation window plays in about a minute.
+    if (obs) {
+      const perSec = (obs.endMs - obs.startMs) / 60_000 / 60;
+      setSpeed(SPEEDS.reduce((best, s) => (Math.abs(Math.log(s.id / perSec)) < Math.abs(Math.log(best / perSec)) ? s.id : best), SPEEDS[0]!.id));
+    }
   }, [obs?.startMs, obs?.endMs]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const frame = useMemo(() => {
     if (!idx || !win || cursor === null) return null;
-    return callEngine(api, 'getReplayFrame', idx, { window: win, cursorMs: Math.min(Math.max(cursor, win.startMs), win.endMs - 1), variantIds: variant === 'all' ? undefined : [variant] });
+    // The engine requires an integer instant inside [start, end): playback advances in fractional ms.
+    const cursorMs = Math.min(Math.max(Math.floor(cursor), win.startMs), win.endMs - 1);
+    return callEngine(api, 'getReplayFrame', idx, { window: win, cursorMs, variantIds: variant === 'all' ? undefined : [variant] });
   }, [api, idx, win, cursor, variant]);
 
   useEffect(() => {
@@ -275,7 +299,7 @@ export function ReplayBar({ variants, onFrame }: { variants: Variant[]; onFrame:
       const now = performance.now();
       const dt = (now - last) / 1000;
       last = now;
-      setCursor((c) => Math.min((c ?? win.startMs) + dt * speed * 60_000, win.endMs - 1));
+      setCursor((c) => Math.min(Math.round((c ?? win.startMs) + dt * speed * 60_000), win.endMs - 1));
     }, 100);
     return () => {
       if (timer.current) clearInterval(timer.current);

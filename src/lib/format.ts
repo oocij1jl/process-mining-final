@@ -107,7 +107,8 @@ export function resourceLabel(key: string): string {
     if (Array.isArray(parts) && parts.every((p) => typeof p === 'string')) {
       const [kind, a, b] = parts as string[];
       if (kind === 'festival' && b !== undefined) return `${b} · ${a}`;
-      if (kind === 'shared' && a !== undefined) return `${a} (shared ID)`;
+      // Explicit resource_id: the ID itself is the identity (shown without extra wording).
+      if (kind === 'shared' && a !== undefined) return a;
       if (kind === 'unresolved' && b !== undefined) return `${b} (festival unresolved)`;
       if (kind === 'literal' && a !== undefined) return a;
     }

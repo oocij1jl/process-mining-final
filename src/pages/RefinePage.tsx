@@ -102,7 +102,7 @@ interface SideResult {
 const signed = (n: number) => (n > 0 ? `+${n}` : `${n}`);
 const deltaMin = (d: number) => (Math.abs(d) < 1e-12 ? '±0' : `${d > 0 ? '+' : '−'}${fmtMinutes(Math.abs(d))}`);
 
-function ComparisonView({ b, c, serverLabel, staffing, target }: { b: SideResult; c: SideResult; serverLabel: string; staffing: ReactNode; target?: ReactNode }) {
+function ComparisonView({ b, c, serverLabel, staffing, target, context }: { b: SideResult; c: SideResult; serverLabel: string; staffing: ReactNode; target?: ReactNode; context?: ReactNode }) {
   const rows: [string, string, string, string][] = [
     [serverLabel, String(b.servers), String(c.servers), signed(c.servers - b.servers)],
     ['Mean wait', fmtMinutes(b.meanWaitMin), fmtMinutes(c.meanWaitMin), deltaMin(c.meanWaitMin - b.meanWaitMin)],
@@ -123,11 +123,18 @@ function ComparisonView({ b, c, serverLabel, staffing, target }: { b: SideResult
   ];
   return (
     <div className="space-y-3">
-      <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
-        <Big label="Mean wait · baseline" value={fmtMinutes(b.meanWaitMin)} />
-        <Big label="Mean wait · candidate" value={fmtMinutes(c.meanWaitMin)} sub={deltaMin(c.meanWaitMin - b.meanWaitMin)} accent />
+      {context}
+      <div className="grid grid-cols-2 gap-3 lg:grid-cols-3 2xl:grid-cols-5">
+        <Big label="Baseline mean wait" value={fmtMinutes(b.meanWaitMin)} sub={`${b.servers} ${serverLabel.toLowerCase()}`} />
+        <Big label="Candidate mean wait" value={fmtMinutes(c.meanWaitMin)} sub={`${c.servers} ${serverLabel.toLowerCase()}`} accent />
+        <Big
+          label="Waiting time reduction"
+          value={deltaMin(c.meanWaitMin - b.meanWaitMin)}
+          sub={b.meanWaitMin > 0 ? `${fmtNumber(((b.meanWaitMin - c.meanWaitMin) / b.meanWaitMin) * 100, 1)}% lower mean wait` : 'baseline mean wait is 0'}
+          accent
+        />
         <Big label="p95 wait" value={`${fmtMinutes(b.p95WaitMin)} → ${fmtMinutes(c.p95WaitMin)}`} />
-        <Big label="Staffing" value={staffing} />
+        <Big label="Additional staffing" value={staffing} badge="assumption" sub="one qualified worker per gate" />
       </div>
       {target}
       <div className="grid gap-4 lg:grid-cols-[1fr_340px]">
@@ -156,10 +163,10 @@ function ComparisonView({ b, c, serverLabel, staffing, target }: { b: SideResult
   );
 }
 
-function Big({ label, value, sub, accent }: { label: string; value: ReactNode; sub?: string; accent?: boolean }) {
+function Big({ label, value, sub, accent, badge = 'modeled' }: { label: string; value: ReactNode; sub?: string; accent?: boolean; badge?: string }) {
   return (
     <div className={cx('rounded-xl border px-3.5 py-2.5', accent ? 'border-brand-200 bg-brand-50/50' : 'border-slate-200 bg-white')}>
-      <div className="flex items-center justify-between text-xs text-slate-500">{label}<Badge tone="violet">modeled</Badge></div>
+      <div className="flex items-center justify-between text-xs text-slate-500">{label}<Badge tone={badge === 'modeled' ? 'violet' : 'neutral'}>{badge}</Badge></div>
       <div className="mt-0.5 text-lg font-semibold text-slate-900 tabular">{value}</div>
       {sub && <div className="text-xs text-slate-600 tabular">{sub}</div>}
     </div>
@@ -253,6 +260,7 @@ function GateScenario({ navigate }: { navigate: (p: PageId) => void }) {
     <div className="grid gap-4 xl:grid-cols-[340px_minmax(0,1fr)]">
       <Card title="Parameters" subtitle="Festival audience entry · one qualified worker per gate (assumption)">
         <div className="space-y-3">
+          <DayPicker />
           <Field label="Service step" hint="Arrival = Join Entry Queue. Service = matched start → complete of this step.">
             <Select value={p.serviceActivity} onChange={(e) => update({ serviceActivity: e.target.value })}>
               {[...new Set([p.serviceActivity, ...serviceActivities])].map((a) => <option key={a}>{a}</option>)}
@@ -278,6 +286,11 @@ function GateScenario({ navigate }: { navigate: (p: PageId) => void }) {
               <Input value={candidate} inputMode="numeric" invalid={c === 'invalid'} onChange={(e) => { setCandidate(e.target.value); const v = intOrNull(e.target.value); if (v !== 'invalid') update({ candidateGates: v }); }} />
             </Field>
           </div>
+          {typeof p.baselineGates === 'number' && p.candidateGates !== p.baselineGates + 1 && (
+            <Button size="sm" variant="subtle" className="w-full" onClick={() => { const n = (p.baselineGates as number) + 1; setCandidate(String(n)); update({ candidateGates: n }); }}>
+              Preset: {p.baselineGates} → {p.baselineGates + 1} gates (one more lane checker)
+            </Button>
+          )}
           <Field label="Linked design">
             {simDesigns.length ? (
               <Select value={linkedDesign?.id ?? ''} onChange={(e) => dispatch({ type: 'SET_ACTIVE_DESIGN', id: e.target.value || null })}>
@@ -302,7 +315,7 @@ function GateScenario({ navigate }: { navigate: (p: PageId) => void }) {
         {selected ? (
           <Card
             title={`Scenario r${selected.revision}: ${selected.baseline.gateCount} → ${selected.candidate.gateCount} gates`}
-            subtitle={`${plural(selected.inputCount, 'entrant')} · ${selected.excludedCases} excluded · computed ${fmtInstant(selected.createdAt)}`}
+            subtitle={`Modeled · ${plural(selected.inputCount, 'entrant')} · ${selected.excludedCases} excluded · computed ${fmtInstant(selected.createdAt)}`}
             actions={<Button variant="primary" iconRight="arrowRight" disabled={!!staleReason} title={staleReason ?? undefined} onClick={apply}>Send to rollout plan</Button>}
           >
             {staleReason && <Notice tone="warning" title="Out of date — run again to use it" className="mb-3">{staleReason}</Notice>}
@@ -310,8 +323,9 @@ function GateScenario({ navigate }: { navigate: (p: PageId) => void }) {
               b={{ ...selected.baseline, servers: selected.baseline.gateCount }}
               c={{ ...selected.candidate, servers: selected.candidate.gateCount }}
               serverLabel="Staffed gates"
-              staffing={`${signed(selected.candidate.gateCount - selected.baseline.gateCount)} worker(s)`}
+              staffing={`${signed(selected.candidate.gateCount - selected.baseline.gateCount)} lane checker${Math.abs(selected.candidate.gateCount - selected.baseline.gateCount) === 1 ? '' : 's'}`}
               target={<GateTargetCheck scenario={selected} />}
+              context={<GateContext scenario={selected} />}
             />
           </Card>
         ) : (
@@ -331,6 +345,74 @@ function GateScenario({ navigate }: { navigate: (p: PageId) => void }) {
           onSelect={(id) => dispatch({ type: 'SELECT_SCENARIO', id })}
         />
       </div>
+    </div>
+  );
+}
+
+const dayKey = new Intl.DateTimeFormat('en-CA', { year: 'numeric', month: '2-digit', day: '2-digit' });
+const dayLabel = new Intl.DateTimeFormat('en-GB', { weekday: 'short', day: '2-digit', month: 'short' });
+
+/** Recording days of the selected process, by case start in the viewer timezone. */
+function useCaseDays() {
+  const { processTraces } = useAnalysis();
+  return useMemo(() => {
+    const by = new Map<string, number>();
+    for (const t of processTraces) {
+      const ms = t.events[0]?.timestampMs;
+      if (ms === undefined) continue;
+      const k = dayKey.format(new Date(ms));
+      by.set(k, (by.get(k) ?? 0) + 1);
+    }
+    return [...by.entries()].sort(([a], [b]) => a.localeCompare(b));
+  }, [processTraces]);
+}
+
+/**
+ * Analysis day = the shared case-start filter (scope bar) set to one local
+ * calendar day. Each day is its own scope, so its scenarios are kept apart.
+ */
+function DayPicker() {
+  const { state, dispatch } = useStore();
+  const days = useCaseDays();
+  if (days.length < 2) return null;
+  const { dateFrom, dateTo } = state.view;
+  const current = days.find(([d]) => dateFrom === `${d}T00:00` && dateTo === `${d}T23:59:59`)?.[0] ?? (!dateFrom && !dateTo ? 'all' : 'custom');
+  const set = (d: string) => dispatch({ type: 'SET_VIEW', view: d === 'all' ? { dateFrom: '', dateTo: '' } : { dateFrom: `${d}T00:00`, dateTo: `${d}T23:59:59` } });
+  return (
+    <Field label="Analysis day" hint="Queues are modeled per day; the night between days is not a queue. Uses the case-start filter in the top bar.">
+      <div className="flex flex-wrap gap-1">
+        {days.map(([d, n]) => (
+          <button key={d} type="button" aria-pressed={current === d} onClick={() => set(d)} className={cx('rounded-lg border px-2.5 py-1 text-[12.5px]', current === d ? 'border-brand-500 bg-brand-50 font-semibold text-brand-800' : 'border-slate-200 text-slate-600 hover:border-slate-300')}>
+            {dayLabel.format(new Date(`${d}T12:00`))} <span className="text-slate-400 tabular">({n})</span>
+          </button>
+        ))}
+        <button type="button" aria-pressed={current === 'all'} onClick={() => set('all')} className={cx('rounded-lg border px-2.5 py-1 text-[12.5px]', current === 'all' ? 'border-brand-500 bg-brand-50 font-semibold text-brand-800' : 'border-slate-200 text-slate-600 hover:border-slate-300')}>
+          All days
+        </button>
+      </div>
+      {current === 'custom' && <p className="mt-1 text-[11px] text-amber-700">A custom case-start filter is active.</p>}
+    </Field>
+  );
+}
+
+/** What was analysed, and the observed value next to the modeled ones (kept apart). */
+function GateContext({ scenario }: { scenario: ScenarioRecord }) {
+  const { state } = useStore();
+  const { kpis, selectedTraces } = useAnalysis();
+  const days = useCaseDays();
+  const { dateFrom, dateTo } = state.view;
+  const day = days.find(([d]) => dateFrom === `${d}T00:00` && dateTo === `${d}T23:59:59`)?.[0];
+  const observed = kpis?.status === 'ok' ? kpis.data.find((m) => m.id === QUEUE_WAIT_METRIC_ID) : undefined;
+  return (
+    <div className="flex flex-wrap items-center gap-x-4 gap-y-1 rounded-lg border border-slate-200 bg-slate-50/70 px-3 py-2 text-[12.5px] text-slate-700">
+      <span><span className="text-slate-500">Analysis date:</span> <b>{day ? dayLabel.format(new Date(`${day}T12:00`)) : dateFrom || dateTo ? 'custom case-start filter' : 'all recorded days'}</b></span>
+      <span><span className="text-slate-500">Cases in scope:</span> <b className="tabular">{selectedTraces.length}</b> · simulated <b className="tabular">{scenario.inputCount}</b>{scenario.excludedCases ? ` (${scenario.excludedCases} excluded)` : ''}</span>
+      {observed && (
+        <span className="inline-flex items-center gap-1.5">
+          <Badge tone="green">observed</Badge> {kpiName(observed.id)} <b className="tabular">{fmtValue(observed.value, observed.unit)}</b>
+          <InfoTip>Measured in the log from Join Entry Queue to the first Ticket Verification start, including walking time to a lane. The modeled wait below covers only the pooled FCFS queue, so the two are not directly equal.</InfoTip>
+        </span>
+      )}
     </div>
   );
 }

@@ -4,6 +4,7 @@ import 'bpmn-js/dist/assets/diagram-js.css';
 import 'bpmn-js/dist/assets/bpmn-js.css';
 import 'bpmn-js/dist/assets/bpmn-font/css/bpmn-embedded.css';
 import { Button, Notice } from './ui';
+import { readableFit, type Canvas as ZoomCanvas } from '../lib/bpmnZoom';
 
 interface Canvas {
   zoom(level?: number | 'fit-viewport', center?: 'auto'): number;
@@ -58,7 +59,7 @@ export const BpmnModeler = forwardRef<BpmnModelerHandle, { xml: string; height?:
         .then((res) => {
           if (cancelled) return;
           setWarnings(res.warnings.length);
-          (m.get('canvas') as Canvas).zoom('fit-viewport', 'auto');
+          readableFit(m.get('canvas') as unknown as ZoomCanvas);
           setStack({ undo: false, redo: false });
           dirtyCb.current?.(false);
         })

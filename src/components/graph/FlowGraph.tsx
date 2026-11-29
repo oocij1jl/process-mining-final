@@ -7,10 +7,11 @@
  * Layout is keyed by graph STRUCTURE (node and edge ids), so highlighting,
  * selection and label changes never re-layout or move the viewport.
  */
-import { useEffect, useMemo, useRef } from 'react';
+import { useCallback, useEffect, useMemo, useRef } from 'react';
 import {
   Background,
   BaseEdge,
+  ControlButton,
   Controls,
   EdgeLabelRenderer,
   Handle,
@@ -88,10 +89,14 @@ type Pt = { x: number; y: number };
 
 const SIZE: Record<GraphNodeKind, { w: number; h: number }> = {
   activity: { w: 196, h: 54 },
-  resource: { w: 184, h: 54 },
+  resource: { w: 232, h: 54 },
   start: { w: 64, h: 36 },
   end: { w: 64, h: 36 },
 };
+
+/** Below this zoom node labels (13.5px) become hard to read on a laptop screen. */
+const READABLE_ZOOM = 0.78;
+const MAX_FIT_ZOOM = 1.1;
 
 const COLORS = {
   edge: '#64748b',
@@ -136,7 +141,7 @@ function PPNode({ data }: NodeProps<Node<NodeData>>) {
     <div
       className={cx(
         'relative flex h-[54px] flex-col justify-center rounded-lg border bg-white px-3 shadow-sm transition-opacity',
-        spec.kind === 'resource' ? 'w-[184px]' : 'w-[196px]',
+        spec.kind === 'resource' ? 'w-[232px]' : 'w-[196px]',
         spec.isolated ? 'border-dashed border-slate-300' : spec.highlight ? 'border-brand-400' : 'border-slate-300',
         selected && 'ring-2 ring-brand-500 ring-offset-1',
         spec.dim && 'opacity-35',
@@ -309,7 +314,7 @@ export interface FlowGraphProps {
 }
 
 function FlowGraphInner({ nodes, edges, selection, onSelect, height = 520, rankdir = 'TB', fitKey }: FlowGraphProps) {
-  const { fitView } = useReactFlow();
+  const { fitView, setViewport } = useReactFlow();
   const structureKey = useMemo(
     () => `${rankdir}|${nodes.map((n) => `${n.id}:${n.kind}`).join('\u0001')}|${edges.map((e) => `${e.source}>${e.target}`).join('\u0001')}`,
     [nodes, edges, rankdir],
@@ -363,13 +368,61 @@ function FlowGraphInner({ nodes, edges, selection, onSelect, height = 520, rankd
     });
   }, [edges, maxCount, selection, onSelect, routes, rankdir]);
 
+  // Bounds of the laid-out graph (flow coordinates), used for a readable first view.
+  const bounds = useMemo(() => {
+    let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+    for (const n of latest.current.nodes) {
+      const p = positions.get(n.id);
+      if (!p) continue;
+      const s = SIZE[n.kind];
+      x0 = Math.min(x0, p.x);
+      y0 = Math.min(y0, p.y);
+      x1 = Math.max(x1, p.x + s.w);
+      y1 = Math.max(y1, p.y + s.h);
+    }
+    return Number.isFinite(x0) ? { x0, y0, x1, y1 } : null;
+  }, [positions]);
+
+  const box = useRef<HTMLDivElement>(null);
+  /**
+   * "Readable" fit: show the whole graph when it stays legible; otherwise keep
+   * labels readable (zoom ≥ READABLE_ZOOM), fit the cross-axis and anchor the
+   * view at the start of the process so the user pans along the flow.
+   */
+  const fitReadable = useCallback(
+    (duration = 200) => {
+      const el = box.current;
+      if (!el || !bounds) return;
+      const w = el.clientWidth;
+      const h = el.clientHeight;
+      if (w < 40 || h < 40) return;
+      const pad = 24;
+      const bw = bounds.x1 - bounds.x0;
+      const bh = bounds.y1 - bounds.y0;
+      const zAll = Math.min((w - 2 * pad) / bw, (h - 2 * pad) / bh, MAX_FIT_ZOOM);
+      if (zAll >= READABLE_ZOOM) {
+        fitView({ padding: 0.06, duration, maxZoom: MAX_FIT_ZOOM });
+        return;
+      }
+      const cross = rankdir === 'TB' ? (w - 2 * pad) / bw : (h - 2 * pad) / bh;
+      const z = Math.max(READABLE_ZOOM, Math.min(cross, 1));
+      const x = rankdir === 'TB' && bw * z <= w - 2 * pad ? (w - bw * z) / 2 - bounds.x0 * z : pad - bounds.x0 * z;
+      const y = rankdir === 'LR' && bh * z <= h - 2 * pad ? (h - bh * z) / 2 - bounds.y0 * z : pad - bounds.y0 * z;
+      setViewport({ x, y, zoom: z }, { duration });
+    },
+    [bounds, fitView, setViewport, rankdir],
+  );
+  const fitAll = useCallback(() => fitView({ padding: 0.06, duration: 200, maxZoom: MAX_FIT_ZOOM }), [fitView]);
+
   useEffect(() => {
-    const t = setTimeout(() => fitView({ padding: 0.06, duration: 200, maxZoom: 1.1 }), 40);
+    const t = setTimeout(() => fitReadable(200), 40);
     return () => clearTimeout(t);
-  }, [structureKey, fitKey, fitView]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [structureKey, fitKey]);
 
   // Re-fit when the canvas itself changes size (window resize, layout settling on small screens).
-  const box = useRef<HTMLDivElement>(null);
+  const fitRef = useRef(fitReadable);
+  fitRef.current = fitReadable;
   useEffect(() => {
     const el = box.current;
     if (!el || typeof ResizeObserver === 'undefined') return;
@@ -381,14 +434,14 @@ function FlowGraphInner({ nodes, edges, selection, onSelect, height = 520, rankd
       if (Math.abs(w - last.w) < 8 && Math.abs(h - last.h) < 8) return;
       last = { w, h };
       clearTimeout(t);
-      t = setTimeout(() => fitView({ padding: 0.06, duration: 150, maxZoom: 1.1 }), 120);
+      t = setTimeout(() => fitRef.current(150), 120);
     });
     ro.observe(el);
     return () => {
       clearTimeout(t);
       ro.disconnect();
     };
-  }, [fitView]);
+  }, []);
 
   return (
     <div ref={box} style={{ height }} className="relative">
@@ -404,12 +457,17 @@ function FlowGraphInner({ nodes, edges, selection, onSelect, height = 520, rankd
         edgesFocusable
         minZoom={0.1}
         maxZoom={2.5}
-        fitView
-        fitViewOptions={{ padding: 0.12, maxZoom: 1.15 }}
         proOptions={{ hideAttribution: false }}
       >
         <Background gap={20} color="#e2e8f0" />
-        <Controls showInteractive={false} position="bottom-left" />
+        <Controls showInteractive={false} showFitView={false} position="bottom-left">
+          <ControlButton onClick={fitAll} title="Fit the whole graph" aria-label="Fit the whole graph">
+            <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6"><path d="M2 6V2h4M10 2h4v4M14 10v4h-4M6 14H2v-4" /></svg>
+          </ControlButton>
+          <ControlButton onClick={() => fitReadable(200)} title="Readable size (start of the process)" aria-label="Readable size">
+            <span style={{ fontSize: 10, fontWeight: 700 }}>Aa</span>
+          </ControlButton>
+        </Controls>
         {nodes.length > 12 && <MiniMap pannable zoomable className="!rounded-lg !border !border-slate-200" nodeColor="#c7d2fe" maskColor="rgba(241,245,249,0.7)" />}
       </ReactFlow>
     </div>

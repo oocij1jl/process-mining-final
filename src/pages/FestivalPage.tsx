@@ -4,35 +4,30 @@
  * evidence is a lookup of recorded festival_id + performance_id values (no
  * merged traces, no causal claims, no audience-to-performer matching).
  */
-import { useMemo, useState } from 'react';
+import { useMemo, useState, type ReactNode } from 'react';
 import { Bar, BarChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
-import type { Metric, Trace } from '../contracts';
+import type { Metric, ThroughputBucket, Trace } from '../contracts';
 import type { FestivalReadinessLink } from '../v03-contracts';
 import { callEngine } from '../adapters/engineAdapter';
 import { useAnalysis } from '../state/analysis';
-import { useStore } from '../state/store';
-import type { PageId } from '../state/types';
+import { currentWorkspaceKey, useStore } from '../state/store';
+import type { AnalysisMode, PageId } from '../state/types';
 import { FESTIVAL_PROCESS_INFO, THROUGHPUT_METRIC_ID } from '../festival/adapter';
-import { caseLabel, fmtInstant, fmtMinutes, fmtTime, fmtValue, plural, processLabel } from '../lib/format';
+import { caseLabel, fmtInstant, fmtTime, fmtValue, plural, processLabel, VIEWER_TIMEZONE } from '../lib/format';
 import { kpiName } from '../lib/kpiCatalog';
 import { RequireData } from '../components/layout';
 import { Badge, Button, Card, EmptyState, EngineGate, InfoTip, Input, Notice, PageHeader, cx } from '../components/ui';
 
 const PROCESSES = ['stage', 'audience', 'equipment'] as const;
-const KEY_KPIS: Record<string, string[]> = {
-  stage: ['stage_preparation_mean', 'stage_on_time_rate', 'stage_recheck_rate', 'case_elapsed_mean'],
-  audience: ['audience_queue_wait_mean', 'audience_entry_elapsed_mean', 'audience_manual_verification_rate', 'audience_throughput'],
-  equipment: ['equipment_lead_time_mean', 'equipment_on_time_rate', 'equipment_substitution_rate', 'equipment_inspection_rework_rate'],
-};
 
 export function FestivalPage({ navigate }: { navigate: (p: PageId) => void }) {
   const { state } = useStore();
   return (
     <div>
       <PageHeader
-        phase="Case study"
-        title="Festival operations overview"
-        subtitle="Stage, Audience and Equipment side by side. Each process is analysed separately; links between Stage and Equipment come only from recorded festival and performance IDs."
+        phase="Featured case study · synthetic data"
+        title="Festival Operations Overview"
+        subtitle="Stage, Audience and Equipment of a fictional festival. Each process is analysed separately; Stage ↔ Equipment links come only from recorded festival and performance IDs."
       />
       <RequireData navigate={navigate}>
         {!state.dataset?.festival ? (
@@ -47,9 +42,28 @@ export function FestivalPage({ navigate }: { navigate: (p: PageId) => void }) {
   );
 }
 
+/** The three headline KPIs, one per process (engine IDs). */
+const HEADLINE: { process: string; id: string; evidence: 'min' | 'all'; evidenceLabel: string }[] = [
+  { process: 'stage', id: 'stage_on_time_rate', evidence: 'min', evidenceLabel: 'not ready on time' },
+  { process: 'audience', id: 'audience_queue_wait_mean', evidence: 'all', evidenceLabel: 'measured entries' },
+  { process: 'equipment', id: 'equipment_on_time_rate', evidence: 'min', evidenceLabel: 'not ready on time' },
+];
+/** Supporting KPIs shown below the headline (engine IDs). */
+const SUPPORTING: { process: string; id: string }[] = [
+  { process: 'stage', id: 'stage_recheck_rate' },
+  { process: 'stage', id: 'stage_preparation_mean' },
+  { process: 'audience', id: 'audience_entry_elapsed_mean' },
+  { process: 'audience', id: 'audience_manual_verification_rate' },
+  { process: 'equipment', id: 'equipment_lead_time_mean' },
+  { process: 'equipment', id: 'equipment_substitution_rate' },
+  { process: 'equipment', id: 'equipment_inspection_rework_rate' },
+];
+
+type Go = (process: string, page: PageId, mode?: AnalysisMode) => void;
+
 function Content({ navigate }: { navigate: (p: PageId) => void }) {
   const { api, allTraces, kpiContextFor } = useAnalysis();
-  const { dispatch } = useStore();
+  const { state, dispatch } = useStore();
   const byProcess = useMemo(() => {
     const m = new Map<string, Trace[]>();
     for (const t of allTraces) m.set(t.processType, [...(m.get(t.processType) ?? []), t]);
@@ -63,68 +77,245 @@ function Content({ navigate }: { navigate: (p: PageId) => void }) {
     }
     return out;
   }, [api, byProcess, kpiContextFor]);
-  const open = (p: string) => {
-    dispatch({ type: 'SET_VIEW', view: { processKey: p, dateFrom: '', dateTo: '', analysisMode: 'frequency' } });
-    navigate('analysis');
+  const metric = (p: string, id: string): Metric | undefined => {
+    const r = kpisFor.get(p);
+    return r?.status === 'ok' ? r.data.find((m) => m.id === id) : undefined;
+  };
+  // Targets saved in Design/Monitor for each whole-process workspace (no date filter). Only these are judged.
+  const targetStatus = (p: string, id: string): 'met' | 'breached' | 'unknown' | null => {
+    const key = currentWorkspaceKey(state.dataset, { ...state.view, processKey: p, dateFrom: '', dateTo: '' });
+    const targets = key ? state.workspaces[key]?.targets.filter((t) => t.metricId === id) ?? [] : [];
+    const r = kpisFor.get(p);
+    if (!targets.length || r?.status !== 'ok') return null;
+    const ev = callEngine(api, 'evaluateTargets', r.data, targets);
+    return ev.status === 'ok' ? ev.data.find((e) => e.metricId === id)?.status ?? null : null;
+  };
+  const go: Go = (p, page, mode) => {
+    dispatch({ type: 'SET_VIEW', view: { processKey: p, dateFrom: '', dateTo: '', ...(mode ? { analysisMode: mode } : {}) } });
+    navigate(page);
   };
   const audienceKpis = kpisFor.get('audience');
   const throughput = audienceKpis?.status === 'ok' ? audienceKpis.data.find((m) => m.id === THROUGHPUT_METRIC_ID) : undefined;
 
   return (
     <div className="space-y-5">
-      <Notice tone="neutral">All cases of each process are shown here (the case-start filter in the top bar applies to single-process pages). Synthetic data — no claim about real festival operations.</Notice>
-      <div className="grid gap-4 lg:grid-cols-3">
-        {PROCESSES.map((p) => {
-          const traces = byProcess.get(p) ?? [];
-          const info = FESTIVAL_PROCESS_INFO[p]!;
-          const res = kpisFor.get(p);
-          return (
-            <Card key={p} title={processLabel(p, true)} subtitle={`One case = ${info.caseMeaning}`} actions={traces.length ? <Button size="sm" variant="subtle" iconRight="arrowRight" onClick={() => open(p)}>Analyse</Button> : undefined}>
-              {!traces.length ? (
-                <p className="text-[13px] text-slate-500">No cases of this process in the loaded log.</p>
-              ) : (
-                <div className="space-y-2">
-                  <div className="text-[12.5px] text-slate-500">{plural(traces.length, 'case')} · {info.boundary}</div>
-                  <EngineGate result={res}>
-                    {(ms) => (
-                      <ul className="space-y-1.5">
-                        {KEY_KPIS[p]!.map((id) => ms.find((m) => m.id === id)).filter((m): m is Metric => !!m).map((m) => (
-                          <li key={m.id} className="flex items-baseline justify-between gap-2 text-[13px]">
-                            <span className="text-slate-600">{kpiName(m.id)}</span>
-                            <span className="font-semibold tabular text-slate-900" title={m.definition}>{m.id === THROUGHPUT_METRIC_ID ? fmtValue(m.value, m.unit) : fmtValue(m.value, m.unit)}</span>
-                          </li>
-                        ))}
-                        {!KEY_KPIS[p]!.some((id) => ms.some((m) => m.id === id)) && <li className="text-[12.5px] text-slate-500">No Festival KPIs returned for this process.</li>}
-                      </ul>
-                    )}
-                  </EngineGate>
-                  <p className="text-[11.5px] leading-snug text-slate-500">{info.question}</p>
-                </div>
-              )}
-            </Card>
-          );
-        })}
+      <section>
+        <div className="mb-2 flex flex-wrap items-end justify-between gap-2">
+          <h2 className="text-[17px] font-semibold tracking-tight text-slate-900">What are the main operational problems?</h2>
+          <span className="text-xs text-slate-500">All cases of each process · synthetic data · values computed by the analysis engine</span>
+        </div>
+        <div className="grid gap-3 md:grid-cols-3">
+          {HEADLINE.map((h) => (
+            <HeadlineKpi key={h.id} spec={h} m={metric(h.process, h.id)} target={targetStatus(h.process, h.id)} go={go} />
+          ))}
+        </div>
+      </section>
+
+      <div className="grid gap-4 xl:grid-cols-[1.4fr_1fr]">
+        <KeyFindings metric={metric} go={go} />
+        <Card title="Supporting measures" subtitle="Context for the headline numbers. No target is set unless shown.">
+          <ul className="divide-y divide-slate-100">
+            {SUPPORTING.map(({ process, id }) => {
+              const m = metric(process, id);
+              if (!m) return null;
+              return (
+                <li key={id} className="flex items-baseline justify-between gap-3 py-1.5 text-[13px]">
+                  <span className="min-w-0">
+                    <span className="text-slate-700">{kpiName(id)}</span>
+                    <span className="ml-1.5 text-[11px] text-slate-400">{processLabel(process, true).split(' ')[0]}</span>
+                  </span>
+                  <span className="shrink-0 font-semibold tabular text-slate-900" title={m.definition}>
+                    {fmtValue(m.value, m.unit)}
+                    <span className="ml-1 text-[11px] font-normal text-slate-400">n={m.n}</span>
+                  </span>
+                </li>
+              );
+            })}
+          </ul>
+        </Card>
       </div>
 
-      <Card title="Audience entries completed over time" subtitle={throughput ? `${throughput.definition}` : 'From the engine’s Festival audience throughput KPI'}>
-        {throughput?.buckets?.length ? (
-          <div className="h-56">
-            <ResponsiveContainer>
-              <BarChart data={throughput.buckets} margin={{ left: -12, right: 8, top: 4 }}>
-                <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#e2e8f0" />
-                <XAxis dataKey="startMs" tickFormatter={(v: number) => fmtTime(v)} tick={{ fontSize: 11 }} />
-                <YAxis allowDecimals={false} tick={{ fontSize: 11 }} />
-                <Tooltip labelFormatter={(v) => fmtInstant(Number(v))} formatter={(v) => [v, 'Completed entries']} />
-                <Bar dataKey="count" fill="#8b5cf6" radius={[3, 3, 0, 0]} />
-              </BarChart>
-            </ResponsiveContainer>
-          </div>
-        ) : (
+      <Card
+        title="Audience entries completed over time"
+        subtitle={throughput ? `Per day of recording (${throughput.definition.split('.')[0]}). Days are shown separately; nights without recording are not counted as zero throughput.` : 'From the engine’s Festival audience throughput KPI'}
+      >
+        {throughput?.buckets?.length ? <ThroughputByDay buckets={throughput.buckets} /> : (
           <p className="text-[13px] text-slate-500">N/A — no audience throughput series for the loaded data{throughput?.reason ? `: ${throughput.reason}` : '.'}</p>
         )}
       </Card>
 
       <LinkExplorer stage={byProcess.get('stage') ?? []} equipment={byProcess.get('equipment') ?? []} />
+
+      <div className="grid gap-4 lg:grid-cols-3">
+        {PROCESSES.map((p) => {
+          const traces = byProcess.get(p) ?? [];
+          const info = FESTIVAL_PROCESS_INFO[p]!;
+          return (
+            <Card key={p} title={processLabel(p, true)} subtitle={`One case = ${info.caseMeaning}`} actions={traces.length ? <Button size="sm" variant="subtle" iconRight="arrowRight" onClick={() => go(p, 'analysis', 'frequency')}>Process map</Button> : undefined}>
+              <div className="text-[12.5px] text-slate-500">{plural(traces.length, 'case')} · {info.boundary}</div>
+              <p className="mt-1 text-[11.5px] leading-snug text-slate-500">{info.question}</p>
+            </Card>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
+function HeadlineKpi({ spec, m, target, go }: { spec: (typeof HEADLINE)[number]; m: Metric | undefined; target: 'met' | 'breached' | 'unknown' | null; go: Go }) {
+  const { dispatch } = useStore();
+  const [open, setOpen] = useState(false);
+  const evidence = spec.evidence === 'min' ? m?.problemCaseKeys?.min ?? null : m?.caseKeys ?? null;
+  const rate = m?.unit === '%';
+  return (
+    <div className="flex min-w-0 flex-col rounded-xl border border-slate-200 bg-white p-4 shadow-[0_1px_2px_rgba(15,23,42,0.04)]">
+      <div className="flex items-start justify-between gap-2">
+        <div className="text-[12px] font-semibold uppercase tracking-[0.06em] text-slate-500">{kpiName(spec.id)}</div>
+        {target === 'met' ? <Badge tone="green">target met</Badge> : target === 'breached' ? <Badge tone="red">target missed</Badge> : target === 'unknown' ? <Badge>target N/A</Badge> : <span className="text-[11px] text-slate-400">no target set</span>}
+      </div>
+      <div className="mt-1 text-[32px] font-semibold leading-tight tracking-tight text-slate-900 tabular">{m ? fmtValue(m.value, m.unit) : 'N/A'}</div>
+      <div className="text-[12.5px] text-slate-600">
+        {!m ? 'Not returned for the loaded data.' : rate ? (
+          <>{m.caseKeys.length} of {plural(m.n, spec.process === 'stage' ? 'performance' : 'request')} · {processLabel(spec.process, true)}</>
+        ) : (
+          <>mean over {plural(m.n, 'entry', 'entries')} · {processLabel(spec.process, true)}</>
+        )}
+      </div>
+      {m && <p className="mt-1 text-[11.5px] leading-snug text-slate-400">{m.definition}</p>}
+      <div className="mt-auto flex flex-wrap items-center gap-2 pt-3">
+        {evidence && evidence.length > 0 && (
+          <Button size="sm" variant="secondary" icon="table" onClick={() => setOpen((v) => !v)} aria-expanded={open}>
+            {open ? 'Hide cases' : `${evidence.length} ${spec.evidenceLabel}`}
+          </Button>
+        )}
+        <Button size="sm" variant="ghost" iconRight="arrowRight" onClick={() => go(spec.process, 'analysis', 'performance')}>Performance map</Button>
+      </div>
+      {open && evidence && (
+        <div className="pp-scroll mt-2 flex max-h-32 flex-wrap gap-1 overflow-auto">
+          {evidence.map((k) => (
+            <button key={k} type="button" onClick={() => dispatch({ type: 'SET_VIEW', view: { selectedCaseKey: k } })} className="rounded border border-slate-200 px-1.5 py-0.5 font-mono text-[11px] text-brand-700 hover:bg-brand-50">
+              {caseLabel(k)}
+            </button>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+/**
+ * Key findings: observed facts stated from the engine KPIs, each with the question
+ * to investigate and a direct link to the view that holds the evidence. Wording is
+ * observational — no cause is claimed and no target is assumed.
+ */
+function KeyFindings({ metric, go }: { metric: (p: string, id: string) => Metric | undefined; go: Go }) {
+  const stage = metric('stage', 'stage_on_time_rate');
+  const recheck = metric('stage', 'stage_recheck_rate');
+  const wait = metric('audience', 'audience_queue_wait_mean');
+  const equip = metric('equipment', 'equipment_on_time_rate');
+  const items: { key: string; tone: 'red' | 'amber' | 'brand' | 'green'; fact: ReactNode; ask: string; link: string; onClick: () => void }[] = [];
+  if (stage?.value != null) {
+    const late = stage.problemCaseKeys?.min?.length ?? stage.n - stage.caseKeys.length;
+    items.push({
+      key: 'stage', tone: 'red',
+      fact: <><b>{fmtValue(stage.value, '%')}</b> of performances were ready by their scheduled start — {late} of {stage.n} were not.</>,
+      ask: 'Which preparation steps take longest before Stage Ready?',
+      link: 'Stage performance map', onClick: () => go('stage', 'analysis', 'performance'),
+    });
+  }
+  if (recheck?.value != null) {
+    items.push({
+      key: 'recheck', tone: 'amber',
+      fact: <><b>{fmtValue(recheck.value, '%')}</b> of performances ({recheck.caseKeys.length} of {recheck.n}) needed a technical recheck or a repeated check.</>,
+      ask: 'Where does the check → troubleshooting → recheck loop occur?',
+      link: 'Stage rework', onClick: () => go('stage', 'analysis', 'rework'),
+    });
+  }
+  if (wait?.value != null) {
+    items.push({
+      key: 'wait', tone: 'brand',
+      fact: <>Visitors waited <b>{fmtValue(wait.value, wait.unit)}</b> on average in the entry queue ({plural(wait.n, 'entry', 'entries')}).</>,
+      ask: 'Would a 4th ticket lane shorten the queue on each day? (modeled, not observed)',
+      link: 'What-if: gates 3 → 4', onClick: () => go('audience', 'refine'),
+    });
+  }
+  if (equip?.value != null) {
+    const late = equip.problemCaseKeys?.min?.length ?? equip.n - equip.caseKeys.length;
+    items.push({
+      key: 'equip', tone: 'green',
+      fact: <><b>{fmtValue(equip.value, '%')}</b> of equipment requests were ready by the deadline; {late} of {equip.n} were late.</>,
+      ask: 'Do late requests share a type, a substitution or a late request time?',
+      link: 'Equipment analysis', onClick: () => go('equipment', 'analysis', 'performance'),
+    });
+  }
+  return (
+    <Card title="Key findings" subtitle="Observed in the synthetic log. Each finding is a place to investigate, not a proven cause.">
+      {items.length ? (
+        <ol className="space-y-2">
+          {items.map((it, i) => (
+            <li key={it.key} className="flex gap-3 rounded-lg border border-slate-200 px-3 py-2.5">
+              <span className={cx('mt-0.5 grid h-6 w-6 shrink-0 place-items-center rounded-full text-[12px] font-semibold text-white', it.tone === 'red' ? 'bg-red-500' : it.tone === 'amber' ? 'bg-amber-500' : it.tone === 'green' ? 'bg-emerald-600' : 'bg-brand-600')}>{i + 1}</span>
+              <div className="min-w-0 flex-1">
+                <p className="text-[13.5px] leading-snug text-slate-800">{it.fact}</p>
+                <p className="mt-0.5 text-[12px] text-slate-500"><span className="font-medium">Investigate:</span> {it.ask}</p>
+              </div>
+              <Button size="sm" variant="subtle" iconRight="arrowRight" className="self-center" onClick={it.onClick}>{it.link}</Button>
+            </li>
+          ))}
+        </ol>
+      ) : (
+        <p className="text-[13px] text-slate-500">No Festival KPIs were returned for the loaded data.</p>
+      )}
+    </Card>
+  );
+}
+
+const dayFmt = new Intl.DateTimeFormat('en-GB', { weekday: 'short', day: '2-digit', month: 'short', year: 'numeric' });
+const dayKeyFmt = new Intl.DateTimeFormat('en-CA', { year: 'numeric', month: '2-digit', day: '2-digit' });
+
+/** One small chart per recorded day; the empty span between days is not drawn. */
+function ThroughputByDay({ buckets }: { buckets: ThroughputBucket[] }) {
+  const days = useMemo(() => {
+    const by = new Map<string, ThroughputBucket[]>();
+    for (const b of buckets) {
+      const k = dayKeyFmt.format(new Date(b.startMs));
+      by.set(k, [...(by.get(k) ?? []), b]);
+    }
+    // Trim leading/trailing empty buckets of each day (outside the recorded period of that day).
+    return [...by.entries()]
+      .map(([k, bs]) => {
+        const first = bs.findIndex((b) => b.count > 0);
+        const last = bs.length - 1 - [...bs].reverse().findIndex((b) => b.count > 0);
+        return { key: k, buckets: first === -1 ? [] : bs.slice(first, last + 1) };
+      })
+      .filter((d) => d.buckets.length);
+  }, [buckets]);
+  const max = Math.max(1, ...buckets.map((b) => b.count));
+  return (
+    <div className="grid gap-4 md:grid-cols-2">
+      {days.map((d) => {
+        const total = d.buckets.reduce((s, b) => s + b.count, 0);
+        return (
+          <div key={d.key} className="min-w-0">
+            <div className="mb-1 flex items-baseline justify-between text-[12.5px]">
+              <span className="font-semibold text-slate-800">{dayFmt.format(new Date(d.buckets[0]!.startMs))}</span>
+              <span className="text-slate-500 tabular">{fmtTime(d.buckets[0]!.startMs)}–{fmtTime(d.buckets.at(-1)!.endMs)} · {plural(total, 'entry', 'entries')} completed</span>
+            </div>
+            <div className="h-44">
+              <ResponsiveContainer>
+                <BarChart data={d.buckets} margin={{ left: -16, right: 8, top: 4 }}>
+                  <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#e2e8f0" />
+                  <XAxis dataKey="startMs" tickFormatter={(v: number) => fmtTime(v)} tick={{ fontSize: 11 }} />
+                  <YAxis allowDecimals={false} domain={[0, max]} tick={{ fontSize: 11 }} />
+                  <Tooltip labelFormatter={(v) => `${fmtInstant(Number(v))} (bucket start)`} formatter={(v) => [v, 'Completed entries']} />
+                  <Bar dataKey="count" fill="#8b5cf6" radius={[3, 3, 0, 0]} />
+                </BarChart>
+              </ResponsiveContainer>
+            </div>
+          </div>
+        );
+      })}
+      <p className="text-[11px] text-slate-500 md:col-span-2">Times in your browser timezone ({VIEWER_TIMEZONE}). Each bar = entries completed in that time bucket at the recorded gate.</p>
     </div>
   );
 }
@@ -142,7 +333,7 @@ function LinkExplorer({ stage, equipment }: { stage: Trace[]; equipment: Trace[]
   const { api, kpiContextFor, traceByKey } = useAnalysis();
   const { dispatch } = useStore();
   const [q, setQ] = useState('');
-  const [sel, setSel] = useState<string | null>(null);
+  const [selRaw, setSel] = useState<string | null>(null);
   const config = useMemo(() => (equipment.length ? kpiContextFor('equipment', equipment).festival : undefined), [equipment, kpiContextFor]);
   const result = useMemo(
     () => (config && equipment.length ? callEngine(api, 'getFestivalReadinessLinks', equipment, config, 'equipment') : null),
@@ -171,6 +362,8 @@ function LinkExplorer({ stage, equipment }: { stage: Trace[]; equipment: Trace[]
           const statusCounts = links.reduce<Record<string, number>>((acc, l) => ({ ...acc, [l.linkStatus]: (acc[l.linkStatus] ?? 0) + 1 }), {});
           const perfs = [...groups.entries()].filter(([k]) => !k.startsWith('__'));
           const shown = perfs.filter(([k, ls]) => !q || (ls[0]!.performanceId ?? caseLabel(k)).toLowerCase().includes(q.toLowerCase())).slice(0, 80);
+          // Preselect a performance with late equipment so the comparison is visible at once.
+          const sel = selRaw ?? perfs.find(([, ls]) => ls.some((l) => l.equipmentOnTime === false))?.[0] ?? perfs[0]?.[0] ?? null;
           const cur = sel ? groups.get(sel) ?? null : null;
           const stageTrace = sel && !sel.startsWith('__') ? traceByKey.get(sel) : undefined;
           const traces = cur ? [...(stageTrace ? [stageTrace] : []), ...cur.map((l) => traceByKey.get(l.equipmentCaseKey)).filter((t): t is Trace => !!t)] : [];

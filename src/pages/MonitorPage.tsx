@@ -38,6 +38,9 @@ export function StatusBadge({ status }: { status: TargetEvaluation['status'] | u
   return <Badge tone={status === 'met' ? 'green' : status === 'breached' ? 'red' : 'neutral'}>{status === 'met' ? 'on target' : status === 'breached' ? 'off target' : 'unknown'}</Badge>;
 }
 
+/** Festival headline KPIs shown first when no target is set (engine IDs). */
+const KEY_KPI_ORDER = ['stage_on_time_rate', 'stage_recheck_rate', 'audience_queue_wait_mean', 'equipment_on_time_rate', 'stage_preparation_mean', 'equipment_lead_time_mean'];
+
 type Drill = { title: string; subtitle?: string; caseKeys: string[] };
 
 export function MonitorPage({ navigate }: { navigate: (p: PageId) => void }) {
@@ -85,11 +88,35 @@ function Content({ navigate }: { navigate: (p: PageId) => void }) {
                   {breached > 0 && <Badge tone="red">{breached} off target</Badge>}
                   {met > 0 && <Badge tone="green">{met} on target</Badge>}
                 </div>
-                <div className="grid gap-3 md:grid-cols-2 2xl:grid-cols-3">
-                  {metrics.map((m) => (
+                {(() => {
+                  // Order: KPIs with a target (off target first), then Festival headline KPIs, then the rest.
+                  // KPIs the log cannot measure (N/A) go to a collapsed secondary section.
+                  const rank = (m: (typeof metrics)[number]) => {
+                    const st = evalMap.get(m.id);
+                    const hasTarget = ws.targets.some((t) => t.metricId === m.id);
+                    if (hasTarget) return st === 'breached' ? 0 : 1;
+                    const key = KEY_KPI_ORDER.indexOf(m.id);
+                    return key >= 0 ? 2 + key / 100 : 3;
+                  };
+                  const measured = metrics.filter((m) => m.value !== null || ws.targets.some((t) => t.metricId === m.id)).sort((a, b) => rank(a) - rank(b));
+                  const na = metrics.filter((m) => !measured.includes(m));
+                  const card = (m: (typeof metrics)[number]) => (
                     <KpiCard key={m.id} metric={m} target={ws.targets.find((t) => t.metricId === m.id)} status={evalMap.get(m.id)} onDrill={(keys, title) => open({ title, subtitle: m.definition, caseKeys: keys })} findings={fs} />
-                  ))}
-                </div>
+                  );
+                  return (
+                    <>
+                      <div className="grid gap-3 md:grid-cols-2 2xl:grid-cols-3">{measured.map(card)}</div>
+                      {na.length > 0 && (
+                        <details className="rounded-xl border border-slate-200 bg-white px-4 py-2.5">
+                          <summary className="cursor-pointer text-[13px] font-medium text-slate-600">
+                            {plural(na.length, 'measure')} not measurable with this log (N/A) — {na.map((m) => kpiName(m.id)).join(', ')}
+                          </summary>
+                          <div className="mt-3 grid gap-3 md:grid-cols-2 2xl:grid-cols-3">{na.map(card)}</div>
+                        </details>
+                      )}
+                    </>
+                  );
+                })()}
                 {ws.targets.filter((t) => !metrics.some((m) => m.id === t.metricId)).map((t) => (
                   <Notice key={t.metricId} tone="neutral">Target for {kpiName(t.metricId)} is saved, but this KPI is not measured in the current scope (status unknown).</Notice>
                 ))}

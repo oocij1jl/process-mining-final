@@ -12,7 +12,7 @@ import { gateScenarioAvailable } from '../festival/adapter';
 import { OtherScopesNote } from '../components/WorkspaceHistory';
 import type { DesignRecord, DesignStatus, PageId, RedesignLever } from '../state/types';
 import { displayResourceKeys, fmtInstant, fmtValue, plural, resourceLabel } from '../lib/format';
-import { kpiName } from '../lib/kpiCatalog';
+import { displayEngineText, kpiName } from '../lib/kpiCatalog';
 import { RequireData } from '../components/layout';
 import { Icon } from '../components/icons';
 import { Badge, Button, Card, EmptyState, Field, Input, Notice, PageHeader, Select, TextArea, cx } from '../components/ui';
@@ -163,7 +163,7 @@ export function DesignPage({ navigate }: { navigate: (p: PageId) => void }) {
                           }}
                           className="w-full rounded-lg px-2.5 py-2 text-left hover:bg-slate-50"
                         >
-                          <div className="line-clamp-2 text-[13px] font-medium text-slate-800">{displayResourceKeys(f.text)}</div>
+                          <div className="line-clamp-2 text-[13px] font-medium text-slate-800">{displayEngineText(f.text)}</div>
                           <div className="mt-0.5 flex flex-wrap items-center gap-1 text-[11px] text-slate-500">
                             {kpiName(f.metricId)} · {fmtValue(f.value, f.unit)} · {plural(f.caseKeys.length, 'case')}
                             {f.support === 'low' && <Badge tone="amber">low support</Badge>}
@@ -246,7 +246,8 @@ function DesignEditor({ design, navigate }: { design: DesignRecord; navigate: (p
   const [targetDir, setTargetDir] = useState<Target['direction']>(savedTarget?.direction ?? 'max');
   useEffect(() => {
     setTargetText(savedTarget ? String(savedTarget.value) : '');
-    setTargetDir(savedTarget?.direction ?? 'max');
+    // Default direction: readiness rates should be at least the target; waits and rework at most.
+    setTargetDir(savedTarget?.direction ?? (/on_time_rate$/.test(draft.targetMetricId ?? '') ? 'min' : 'max'));
   }, [savedTarget, draft.targetMetricId]);
   const targetCheck = targetText ? validateTarget(targetText, metric?.unit ?? '') : {};
 
@@ -268,6 +269,14 @@ function DesignEditor({ design, navigate }: { design: DesignRecord; navigate: (p
     }
     dispatch({ type: 'TOAST', tone: 'success', message: 'Design saved.' });
   };
+
+  const [showAllResources, setShowAllResources] = useState(false);
+  // A KPI that measures the same thing as the linked finding (Festival rework rules), offered as a one-click choice.
+  const relatedKpiId =
+    linkedFinding && state.dataset?.festival && findingRule(linkedFinding) === 'rework'
+      ? ({ stage: 'stage_recheck_rate', equipment: 'equipment_inspection_rework_rate' } as Record<string, string>)[scope?.processKey ?? '']
+      : linkedFinding?.metricId === 'audience_queue_wait_mean' ? 'audience_queue_wait_mean' : undefined;
+  const relatedKpi = relatedKpiId ? metrics.find((m) => m.id === relatedKpiId) : undefined;
 
   const toggle = (list: string[], v: string) => (list.includes(v) ? list.filter((x) => x !== v) : [...list, v]);
   const actsText = draft.affectedActivities.length ? draft.affectedActivities.map((a) => `“${a}”`).join(', ') : 'the affected step';
@@ -304,7 +313,7 @@ function DesignEditor({ design, navigate }: { design: DesignRecord; navigate: (p
             <StepTitle n={1} title="Problem" hint="What did the evidence show?" />
             {linkedFinding ? (
               <div className="mb-2 rounded-lg border border-slate-200 bg-slate-50/70 px-3 py-2 text-[13px]">
-                <div className="font-medium text-slate-800">{displayResourceKeys(linkedFinding.text)}</div>
+                <div className="font-medium text-slate-800">{displayEngineText(linkedFinding.text)}</div>
                 <div className="mt-0.5 flex flex-wrap items-center gap-x-3 text-[11.5px] text-slate-500 tabular">
                   <span>{kpiName(linkedFinding.metricId)}: {fmtValue(linkedFinding.value, linkedFinding.unit)}</span>
                   <span>n = {linkedFinding.n}</span>
@@ -372,9 +381,14 @@ function DesignEditor({ design, navigate }: { design: DesignRecord; navigate: (p
               <div className="mb-2 mt-[2px] text-[13px] font-semibold text-slate-800">Affected people / resources <span className="font-normal text-slate-400">(optional)</span></div>
               {resourceKeys.length ? (
                 <div className="flex flex-wrap gap-1">
-                  {resourceKeys.map((r) => (
+                  {(showAllResources ? resourceKeys : [...new Set([...(draft.affectedResources ?? []).filter((r) => resourceKeys.includes(r)), ...resourceKeys.slice(0, 8)])]).map((r) => (
                     <Chip key={r} on={(draft.affectedResources ?? []).includes(r)} onClick={() => setDraft({ ...draft, affectedResources: toggle(draft.affectedResources ?? [], r) })}>{resourceLabel(r)}</Chip>
                   ))}
+                  {resourceKeys.length > 8 && (
+                    <button type="button" className="px-1 text-[12px] font-medium text-brand-700 hover:underline" onClick={() => setShowAllResources((v) => !v)}>
+                      {showAllResources ? 'Show fewer' : `Show all ${resourceKeys.length}`}
+                    </button>
+                  )}
                 </div>
               ) : (
                 <p className="text-[12.5px] text-slate-500">This log records no resources.</p>
@@ -387,7 +401,7 @@ function DesignEditor({ design, navigate }: { design: DesignRecord; navigate: (p
             <StepTitle n={4} title="Measurable goal" hint="Choose a KPI that ProcessPilot can measure for this process" />
             <div className="grid gap-3 md:grid-cols-[1.4fr_0.6fr_0.8fr]">
               <Field label="KPI">
-                <Select value={draft.targetMetricId ?? ''} onChange={(e) => setDraft({ ...draft, targetMetricId: e.target.value || null })}>
+                <Select value={draft.targetMetricId ?? ''} onChange={(e) => { setDraft({ ...draft, targetMetricId: e.target.value || null }); }}>
                   <option value="">— choose a KPI —</option>
                   {metrics.map((m) => <option key={m.id} value={m.id}>{kpiName(m.id)}</option>)}
                   {draft.targetMetricId && !metric && <option value={draft.targetMetricId}>{draft.targetMetricId} (not available now)</option>}
@@ -404,15 +418,34 @@ function DesignEditor({ design, navigate }: { design: DesignRecord; navigate: (p
               </Field>
             </div>
             {metric ? (
-              <p className="mt-1.5 text-[12px] text-slate-500">
-                Measured now: <b className="text-slate-700">{fmtValue(metric.value, metric.unit)}</b> (n = {metric.n} of {metric.eligible}). {metric.definition}
-                {metric.value === null && ' No value can be measured now, so the target will show as unknown.'}
-              </p>
+              <div className="mt-2 space-y-1">
+                <div className="grid gap-2 sm:grid-cols-2">
+                  <div className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2">
+                    <div className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-[0.05em] text-slate-500">Measured now <Badge tone="green">observed</Badge></div>
+                    <div className="text-lg font-semibold text-slate-900 tabular">{fmtValue(metric.value, metric.unit)}</div>
+                    <div className="text-[11px] text-slate-500">{metric.unit === '%' ? `${metric.caseKeys.length} of ${metric.n} cases` : `n = ${metric.n} of ${metric.eligible} cases`}</div>
+                  </div>
+                  <div className={cx('rounded-lg border px-3 py-2', targetCheck.value !== undefined ? 'border-brand-300 bg-brand-50/50' : 'border-dashed border-slate-300')}>
+                    <div className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-[0.05em] text-slate-500">Your target <Badge tone="brand">goal</Badge></div>
+                    <div className="text-lg font-semibold text-slate-900 tabular">{targetCheck.value !== undefined ? `${targetDir === 'max' ? '≤' : '≥'} ${fmtValue(targetCheck.value, metric.unit)}` : '—'}</div>
+                    <div className="text-[11px] text-slate-500">{savedTarget ? `saved: ${savedTarget.direction === 'max' ? '≤' : '≥'} ${fmtValue(savedTarget.value, savedTarget.unit)}` : 'not saved yet'}</div>
+                  </div>
+                </div>
+                <p className="text-[12px] text-slate-500">
+                  {metric.definition}
+                  {metric.value === null && ' No value can be measured now, so the target will show as unknown.'}
+                </p>
+              </div>
             ) : (
               <p className="mt-1.5 text-[12px] text-slate-500">
                 {linkedFinding && !metrics.some((m) => m.id === linkedFinding.metricId)
                   ? `The finding’s measure (${kpiName(linkedFinding.metricId)}) is an observation, not a KPI with a target. Choose a KPI above or leave the goal qualitative.`
                   : 'No KPI selected. The goal is then described in the rationale only.'}
+                {relatedKpi && (
+                  <button type="button" className="ml-1 font-semibold text-brand-700 hover:underline" onClick={() => { setDraft({ ...draft, targetMetricId: relatedKpi.id }); }}>
+                    Use “{kpiName(relatedKpi.id)}” (now {fmtValue(relatedKpi.value, relatedKpi.unit)})
+                  </button>
+                )}
               </p>
             )}
             <p className="mt-1 text-[11px] text-slate-400">The target is saved for this scope and tracked in Monitor. Targets never change measured values.</p>
@@ -472,7 +505,10 @@ function DesignEditor({ design, navigate }: { design: DesignRecord; navigate: (p
       </Card>
 
       <div className="flex flex-wrap items-center justify-end gap-2">
-        <span className="mr-auto text-xs text-slate-500">{dirty ? 'Unsaved changes' : 'Saved in this browser for the current scope'}</span>
+        <span className={cx('mr-auto inline-flex items-center gap-1 text-xs', dirty ? 'font-medium text-amber-700' : 'text-emerald-700')}>
+          <Icon name={dirty ? 'info' : 'check'} className="h-3.5 w-3.5" />
+          {dirty ? 'Unsaved changes — press Save' : `Saved ${fmtInstant(design.updatedAt)} in this browser (current scope)`}
+        </span>
         <Button onClick={() => { if (dirty) save(); navigate('model'); }} icon="shapes">Draw To-be model</Button>
         {evaluation === 'quantitative' ? (
           <Button variant="primary" iconRight="arrowRight" onClick={() => { if (dirty) save(); navigate('refine'); }}>Evaluate scenario</Button>

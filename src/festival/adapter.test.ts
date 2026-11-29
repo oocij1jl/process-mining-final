@@ -61,7 +61,7 @@ describe('labels', () => {
   test('engine resource keys are labelled, plain names unchanged', () => {
     expect(resourceLabel('R1')).toBe('R1');
     expect(resourceLabel('@resource:["festival","F1","Local Crew"]')).toBe('Local Crew · F1');
-    expect(resourceLabel('@resource:["shared","EMP-7"]')).toBe('EMP-7 (shared ID)');
+    expect(resourceLabel('@resource:["shared","EMP-7"]')).toBe('EMP-7');
     expect(resourceLabel('@resource:not-json')).toBe('@resource:not-json');
   });
 });
