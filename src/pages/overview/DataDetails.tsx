@@ -72,6 +72,9 @@ export function DataCheck() {
   );
 }
 
+/** ISO 8601 date-time shape with an explicit offset (format check only; the engine decides validity). */
+const ISO_SHAPE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:?\d{2})$/;
+
 /** Shown when timestamps could not be read: the rejected value next to valid examples. */
 function TimestampHelp({ issues }: { issues: Issue[] }) {
   const { state } = useStore();
@@ -85,8 +88,11 @@ function TimestampHelp({ issues }: { issues: Issue[] }) {
     <Notice tone="warning" title={`${plural(bad.length, 'timestamp')} could not be read`}>
       {sample !== undefined && (
         <div>
-          Example{fileRow !== undefined ? ` (file row ${fileRow})` : ''}: <code className="rounded bg-white px-1 font-mono text-xs">{sample || '(empty)'}</code>
+          Example{fileRow !== undefined ? ` (row ${fileRow + 1})` : ''}: <code className="rounded bg-white px-1 font-mono text-xs">{sample || '(empty)'}</code>
         </div>
+      )}
+      {sample !== undefined && ISO_SHAPE.test(sample.trim()) && (
+        <div className="mt-1 font-medium">This value already has the ISO format, but the date or time does not exist (for example 30 February or hour 25). Correct the value in the file.</div>
       )}
       <div className="mt-1">Use an ISO date and time with a “T” and a timezone, for example:</div>
       <ul className="mt-0.5 list-disc pl-5 font-mono text-xs">
@@ -106,7 +112,7 @@ function IssueTable({ issues, rowMap, xes }: { issues: Issue[]; rowMap: number[]
       <Table className="max-h-80">
         <thead>
           <tr>
-            <Th>{xes ? 'Where' : 'File row'}</Th>
+            <Th title={xes ? undefined : 'Row 1 is the first data row after the header.'}>{xes ? 'Where' : 'Row'}</Th>
             <Th>Severity</Th>
             <Th>Field</Th>
             <Th>Code</Th>
@@ -116,10 +122,10 @@ function IssueTable({ issues, rowMap, xes }: { issues: Issue[]; rowMap: number[]
         <tbody>
           {issues.slice(0, limit).map((i, idx) => (
             <tr key={idx}>
-              <Td className="whitespace-nowrap font-mono text-xs">{xes ? xesLocation(i as XesIssue) : i.row < 0 ? 'file' : sourceRowOf(rowMap, i.row)}</Td>
+              <Td className="whitespace-nowrap font-mono text-xs">{xes ? xesLocation(i as XesIssue) : i.row < 0 ? 'whole file' : sourceRowOf(rowMap, i.row) + 1}</Td>
               <Td><Badge tone={i.severity === 'error' ? 'red' : 'amber'}>{i.severity}</Badge></Td>
-              <Td className="font-mono text-xs">{i.field}</Td>
-              <Td className="font-mono text-xs">{i.code}</Td>
+              <Td className="text-xs">{i.field.replace(/_/g, ' ')}</Td>
+              <Td className="text-xs text-slate-500">{i.code.replace(/_/g, ' ')}</Td>
               <Td>{i.message}</Td>
             </tr>
           ))}
@@ -282,10 +288,10 @@ export function AdvancedDataDetails() {
         {dataset.malformedRows.length > 0 && (
           <Card title="Excluded malformed rows" subtitle="Excluded before validation with explicit consent (wrong number of columns). Row numbers refer to the original file.">
             <Table className="max-h-60">
-              <thead><tr><Th>File row</Th><Th>Code</Th><Th>Reason</Th></tr></thead>
+              <thead><tr><Th title="Row 1 is the first data row after the header.">Row</Th><Th>Code</Th><Th>Reason</Th></tr></thead>
               <tbody>
                 {dataset.malformedRows.map((m) => (
-                  <tr key={m.sourceRow}><Td className="font-mono text-xs">{m.sourceRow}</Td><Td className="font-mono text-xs">{m.code}</Td><Td>{m.message}</Td></tr>
+                  <tr key={m.sourceRow}><Td className="font-mono text-xs">{m.sourceRow + 1}</Td><Td className="font-mono text-xs">{m.code}</Td><Td>{m.message}</Td></tr>
                 ))}
               </tbody>
             </Table>

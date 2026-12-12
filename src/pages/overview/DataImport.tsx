@@ -36,6 +36,27 @@ const FIELD_HELP: Record<string, string> = {
   cost: 'Optional cost value (not used in calculations by default).',
 };
 
+const FIELD_LABEL: Record<string, string> = {
+  case_id: 'Case ID',
+  activity: 'Activity',
+  timestamp: 'Timestamp',
+  event_id: 'Event ID',
+  process_type: 'Process',
+  lifecycle: 'Lifecycle',
+  activity_instance_id: 'Activity instance',
+  resource: 'Resource',
+  resource_id: 'Resource ID',
+  resource_role: 'Resource role',
+  cost: 'Cost',
+};
+
+/** Readable name of a mapping field; the schema key stays in the tooltip and exports. */
+export function fieldLabel(field: string): string {
+  if (FIELD_LABEL[field]) return FIELD_LABEL[field]!;
+  const t = field.replace(/_/g, ' ');
+  return t[0]!.toUpperCase() + t.slice(1);
+}
+
 export function autoMapping(headers: string[]): Record<string, string> {
   const lower = new Map(headers.map((h) => [h.trim().toLowerCase(), h]));
   const alias: Record<string, string[]> = {
@@ -320,12 +341,12 @@ export function MappingEditor({
   const fieldRow = (field: string) => {
     const required = (REQUIRED as readonly string[]).includes(field) || (field === 'process_type' && draft.requireProcessType);
     return (
-      <div key={field} className="grid grid-cols-[150px_1fr] items-center gap-2" title={FIELD_HELP[field]}>
-        <span className="font-mono text-xs text-slate-600">
-          {field}
+      <div key={field} className="grid grid-cols-[150px_1fr] items-center gap-2" title={`${FIELD_HELP[field] ?? ''} (schema field: ${field})`.trim()}>
+        <span className="text-xs font-medium text-slate-700">
+          {fieldLabel(field)}
           {required && <span className="text-red-500"> *</span>}
         </span>
-        <Select value={draft.mapping[field] ?? ''} onChange={(e) => setMap(field, e.target.value)} className="!py-1 text-xs" aria-label={`Column for ${field}`}>
+        <Select value={draft.mapping[field] ?? ''} onChange={(e) => setMap(field, e.target.value)} className="!py-1 text-xs" aria-label={`Column for ${fieldLabel(field)}`}>
           <option value="">— not mapped —</option>
           {draft.parsed.headers.map((h) => (
             <option key={h} value={h}>
@@ -443,7 +464,7 @@ export function RawTable({
     <Table className="max-h-[420px]">
       <thead>
         <tr>
-          <Th>Row</Th>
+          <Th title="Row 1 is the first data row after the header.">Row</Th>
           {headers.map((h) => (
             <Th key={h}>
               {h}
@@ -458,7 +479,7 @@ export function RawTable({
           const bad = flagged?.has(n);
           return (
             <tr key={i} className={cx(bad && 'bg-red-50')}>
-              <Td className={cx('font-mono text-xs', bad ? 'font-semibold text-red-700' : 'text-slate-400')}>{n}{bad && ' ⚠'}</Td>
+              <Td className={cx('font-mono text-xs', bad ? 'font-semibold text-red-700' : 'text-slate-400')}>{n + 1}{bad && ' ⚠'}</Td>
               {headers.map((h) => (
                 <Td key={h} className="whitespace-nowrap font-mono text-xs">
                   {r[h] === '' ? <span className="text-slate-300">∅</span> : r[h] === undefined ? <span className="text-red-400">missing</span> : String(r[h])}

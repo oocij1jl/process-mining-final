@@ -59,7 +59,7 @@ const SUPPORTING: { process: string; id: string }[] = [
   { process: 'equipment', id: 'equipment_inspection_rework_rate' },
 ];
 
-type Go = (process: string, page: PageId, mode?: AnalysisMode) => void;
+type Go = (process: string, page: PageId, mode?: AnalysisMode, findingRule?: string) => void;
 
 function Content({ navigate }: { navigate: (p: PageId) => void }) {
   const { api, allTraces, kpiContextFor } = useAnalysis();
@@ -90,8 +90,11 @@ function Content({ navigate }: { navigate: (p: PageId) => void }) {
     const ev = callEngine(api, 'evaluateTargets', r.data, targets);
     return ev.status === 'ok' ? ev.data.find((e) => e.metricId === id)?.status ?? null : null;
   };
-  const go: Go = (p, page, mode) => {
-    dispatch({ type: 'SET_VIEW', view: { processKey: p, dateFrom: '', dateTo: '', ...(mode ? { analysisMode: mode } : {}) } });
+  const go: Go = (p, page, mode, findingRule) => {
+    dispatch({
+      type: 'SET_VIEW',
+      view: { processKey: p, dateFrom: '', dateTo: '', ...(mode ? { analysisMode: mode } : {}), ...(mode && findingRule ? { analysisFocus: { mode, findingRule } } : {}) },
+    });
     navigate(page);
   };
   const audienceKpis = kpisFor.get('audience');
@@ -220,7 +223,7 @@ function KeyFindings({ metric, go }: { metric: (p: string, id: string) => Metric
       key: 'stage', tone: 'red',
       fact: <><b>{fmtValue(stage.value, '%')}</b> of performances were ready by their scheduled start — {late} of {stage.n} were not.</>,
       ask: 'Which preparation steps take longest before Stage Ready?',
-      link: 'Stage performance map', onClick: () => go('stage', 'analysis', 'performance'),
+      link: 'Stage readiness evidence', onClick: () => go('stage', 'analysis', 'performance', 'stage_readiness'),
     });
   }
   if (recheck?.value != null) {
@@ -228,7 +231,7 @@ function KeyFindings({ metric, go }: { metric: (p: string, id: string) => Metric
       key: 'recheck', tone: 'amber',
       fact: <><b>{fmtValue(recheck.value, '%')}</b> of performances ({recheck.caseKeys.length} of {recheck.n}) needed a technical recheck or a repeated check.</>,
       ask: 'Where does the check → troubleshooting → recheck loop occur?',
-      link: 'Stage rework', onClick: () => go('stage', 'analysis', 'rework'),
+      link: 'Stage rework', onClick: () => go('stage', 'analysis', 'rework', 'rework'),
     });
   }
   if (wait?.value != null) {
@@ -245,7 +248,7 @@ function KeyFindings({ metric, go }: { metric: (p: string, id: string) => Metric
       key: 'equip', tone: 'green',
       fact: <><b>{fmtValue(equip.value, '%')}</b> of equipment requests were ready by the deadline; {late} of {equip.n} were late.</>,
       ask: 'Do late requests share a type, a substitution or a late request time?',
-      link: 'Equipment analysis', onClick: () => go('equipment', 'analysis', 'performance'),
+      link: 'Equipment delays', onClick: () => go('equipment', 'analysis', 'performance', 'slow_transition'),
     });
   }
   return (

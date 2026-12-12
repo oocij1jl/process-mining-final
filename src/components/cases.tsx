@@ -99,7 +99,7 @@ export function CaseDrawer() {
                 <tbody>
                   {trace.events.map((e) => (
                     <tr key={e.sourceOrder} className={cx(!seqIds.has(e.sourceOrder) && 'text-slate-400')}>
-                      <Td className="font-mono text-xs">{sourceRowOf(state.dataset?.rowMap ?? [], e.sourceOrder)}</Td>
+                      <Td className="font-mono text-xs">{sourceRowOf(state.dataset?.rowMap ?? [], e.sourceOrder) + 1}</Td>
                       <Td>{e.activity}</Td>
                       <Td>
                         <Badge tone={e.lifecycle === 'start' ? 'neutral' : e.lifecycle === 'complete' ? 'brand' : 'violet'}>{e.lifecycle}</Badge>

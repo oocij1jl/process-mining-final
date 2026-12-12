@@ -3,7 +3,8 @@ import { callEngine, hasCapability, type EngineResult } from '../adapters/engine
 import { UI_FIXTURE_CSV, UI_FIXTURE_DATASET_NAME } from '../adapters/fixtures/uiFixture';
 import { FESTIVAL_PROCESS_INFO } from '../festival/adapter';
 import { useFestivalManifest } from '../festival/useManifest';
-import { ORDER_SAMPLE_CSV, ORDER_SAMPLE_DESCRIPTION, ORDER_SAMPLE_MAPPING, ORDER_SAMPLE_NAME } from '../samples/orderProcessing';
+import { ORDER_SAMPLE_DESCRIPTION } from '../samples/orderProcessing';
+import { fetchFestivalDraft, orderSampleDraft } from '../samples/sampleSession';
 import type { XesImportResult } from '../v03-contracts';
 import { useAnalysis } from '../state/analysis';
 import { useStore } from '../state/store';
@@ -58,7 +59,6 @@ export function OverviewPage({ navigate }: { navigate: (p: PageId) => void }) {
     if (draftProblems(d).blocked) return;
     dispatch({ type: 'LOAD_DATASET', dataset: datasetFromDraft(d) });
     if (then?.processKey) dispatch({ type: 'SET_VIEW', view: { processKey: then.processKey } });
-    dispatch({ type: 'TOAST', tone: 'success', message: `Loaded ${d.metadata?.name ?? d.sourceName}` });
     setDraft(null);
     if (then?.festivalOverview) {
       navigate('festival');
@@ -68,18 +68,7 @@ export function OverviewPage({ navigate }: { navigate: (p: PageId) => void }) {
     }
   };
 
-  const loadOrderSample = () => {
-    const d = draftFromText(ORDER_SAMPLE_CSV, 'order-processing-sample.csv', 'bundled_sample', {
-      mapping: { ...ORDER_SAMPLE_MAPPING },
-      metadata: {
-        name: ORDER_SAMPLE_NAME,
-        sourceType: 'synthetic',
-        timezone: 'UTC',
-        assumptions: ['Hand-authored illustrative orders; not observed company data.'],
-      },
-    });
-    commit(d, { explore: true });
-  };
+  const loadOrderSample = () => commit(orderSampleDraft(), { explore: true });
 
   const loadFixture = () => {
     const d = draftFromText(UI_FIXTURE_CSV, UI_FIXTURE_DATASET_NAME, 'ui_fixture', {
@@ -95,24 +84,7 @@ export function OverviewPage({ navigate }: { navigate: (p: PageId) => void }) {
     setLoadError(null);
     setBusy(processKey);
     try {
-      const res = await fetch(`${import.meta.env.BASE_URL}datasets/${m.csv}`);
-      if (!res.ok) throw new Error(`Could not fetch datasets/${m.csv} (${res.status}).`);
-      const text = await res.text();
-      const d = draftFromText(text, m.name ?? m.csv, 'festival_sample', {
-        requireProcessType: true,
-        festival: true,
-        manifest: m,
-        ...(m.missing_resource_values ? { missingResources: m.missing_resource_values.map((v) => (v === '' ? '(blank)' : v)).join(', ') } : {}),
-        metadata: {
-          name: m.name ?? m.csv,
-          sourceType: m.source_type ?? 'synthetic',
-          timezone: m.timezone,
-          sourceReferences: m.source_references,
-          assumptions: m.assumptions,
-          baselineGateCount: m.baseline_gate_count,
-          serviceActivity: m.service_activity,
-        },
-      });
+      const d = await fetchFestivalDraft(m);
       // One click when the manifest CSV maps automatically; otherwise show the column matcher.
       if (!draftProblems(d).blocked) commit(d, { processKey, explore: !overview, festivalOverview: overview });
       else setDraft(d);
@@ -216,7 +188,6 @@ export function OverviewPage({ navigate }: { navigate: (p: PageId) => void }) {
           onCancel={() => setXes(null)}
           onCommit={(rawCount) => {
             dispatch({ type: 'LOAD_DATASET', dataset: datasetFromXes(xes.draft, rawCount) });
-            dispatch({ type: 'TOAST', tone: 'success', message: `Loaded ${xes.draft.sourceName}` });
             setXes(null);
             dispatch({ type: 'SET_VIEW', view: { analysisMode: 'frequency' } });
             navigate('analysis');
@@ -540,7 +511,9 @@ function LoadedDataset({
             ? ORDER_SAMPLE_DESCRIPTION
             : dataset.sourceKind === 'festival_sample'
               ? 'Synthetic Festival operations log with three separate processes. Each process is analysed on its own; the Festival overview compares them side by side.'
-              : 'Your event log, checked and ready for analysis. Choose the process to analyse, then open the process map.'
+              : analysis.validation?.status === 'ok' && !analysis.validation.data.canAnalyze
+                ? 'The data check found problems in this log. Review them below: fix the file, or exclude the rows with errors, before analysis.'
+                : 'Your event log, checked and ready for analysis. Choose the process to analyse, then open the process map.'
         }
         actions={
           <>

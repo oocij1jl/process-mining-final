@@ -292,14 +292,14 @@ export function ScopeBar({ onMenu, navigate }: { onMenu: () => void; navigate: (
 
 export function Toasts() {
   const { state, dispatch } = useStore();
-  // Each toast dismisses itself 3.5 s after it appears. Shown at the top centre so it never covers
-  // page buttons at the bottom right (or a hosting badge placed there).
+  // Each toast dismisses itself 3 s after it appears. Shown at the bottom left, over the navigation
+  // footer, so it never covers page tabs, titles or the action buttons on the right.
   useEffect(() => {
     const timers = state.toasts.map((t) => setTimeout(() => dispatch({ type: 'DISMISS_TOAST', id: t.id }), 3000));
     return () => timers.forEach(clearTimeout);
   }, [state.toasts, dispatch]);
   return (
-    <div className="pointer-events-none fixed left-1/2 top-14 z-[60] flex w-96 max-w-[calc(100vw-2rem)] -translate-x-1/2 flex-col gap-2" aria-live="polite">
+    <div className="pointer-events-none fixed bottom-3 left-2 z-[60] flex w-56 max-w-[calc(100vw-1rem)] flex-col-reverse gap-2" role="status" aria-live="polite">
       {state.toasts.map((t) => (
         <div
           key={t.id}
@@ -322,6 +322,28 @@ export function Toasts() {
       ))}
     </div>
   );
+}
+
+/**
+ * One toast per newly loaded log, sent only after the engine's data check has
+ * finished, so a log that fails the check is never announced as a success.
+ */
+export function LoadOutcomeToast() {
+  const { state, dispatch } = useStore();
+  const { validation } = useAnalysis();
+  const announced = useRef<number | null>(null);
+  const d = state.dataset;
+  useEffect(() => {
+    if (!d || !validation || announced.current === d.loadedAt) return;
+    announced.current = d.loadedAt;
+    const name = d.metadata?.name ?? d.sourceName;
+    if (validation.status === 'ok' && validation.data.canAnalyze) {
+      dispatch({ type: 'TOAST', tone: 'success', message: `Loaded ${name}` });
+    } else {
+      dispatch({ type: 'TOAST', tone: 'warning', message: `${name} was opened, but the data check found problems. Analysis is blocked until they are resolved in Overview & Data.` });
+    }
+  }, [d, validation, dispatch]);
+  return null;
 }
 
 /** Shown on analysis pages when there is no analyzable dataset/process yet. */

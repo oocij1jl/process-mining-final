@@ -16,7 +16,7 @@ import { displayEngineText, kpiName } from '../lib/kpiCatalog';
 import { RequireData } from '../components/layout';
 import { Icon } from '../components/icons';
 import { Badge, Button, Card, EmptyState, Field, Input, Notice, PageHeader, Select, TextArea, cx } from '../components/ui';
-import { designFromFinding, findingRule } from './analysis/inspector';
+import { autoDesignTitle, designFromFinding, findingRule } from './analysis/inspector';
 import { validateTarget } from './MonitorPage';
 
 export const LEVERS: { id: RedesignLever; label: string; what: string; caution: string; template: (acts: string) => string }[] = [
@@ -251,6 +251,7 @@ function DesignEditor({ design, navigate }: { design: DesignRecord; navigate: (p
   }, [savedTarget, draft.targetMetricId]);
   const targetCheck = targetText ? validateTarget(targetText, metric?.unit ?? '') : {};
 
+  const saveDisabled = (!dirty && !(metric && targetCheck.value !== undefined && targetCheck.value !== savedTarget?.value)) || titleInvalid;
   const save = () => {
     const linked = allFindings.filter((f) => draft.findingIds.includes(f.id));
     dispatch({
@@ -278,6 +279,19 @@ function DesignEditor({ design, navigate }: { design: DesignRecord; navigate: (p
       : linkedFinding?.metricId === 'audience_queue_wait_mean' ? 'audience_queue_wait_mean' : undefined;
   const relatedKpi = relatedKpiId ? metrics.find((m) => m.id === relatedKpiId) : undefined;
 
+  // Titles the user has not typed follow the lever and the focus; a typed title is never overwritten.
+  const autoTitles = new Set([
+    'New improvement',
+    autoDesignTitle(linkedFinding, draft.affectedActivities),
+    autoDesignTitle(linkedFinding, []),
+    ...LEVERS.flatMap((l) => [autoDesignTitle(linkedFinding, draft.affectedActivities, l.label), autoDesignTitle(linkedFinding, [], l.label)]),
+  ]);
+  const titleIsAuto = autoTitles.has(draft.title.trim()) || (!!linkedFinding && draft.title === linkedFinding.proposal.slice(0, 87) + '…') || draft.title === linkedFinding?.proposal;
+  const setLever = (id: RedesignLever | null) => {
+    const label = LEVERS.find((l) => l.id === id)?.label ?? null;
+    setDraft({ ...draft, lever: id, ...(titleIsAuto ? { title: autoDesignTitle(linkedFinding, linkedFinding?.edge ? [] : draft.affectedActivities, label) } : {}) });
+  };
+
   const toggle = (list: string[], v: string) => (list.includes(v) ? list.filter((x) => x !== v) : [...list, v]);
   const actsText = draft.affectedActivities.length ? draft.affectedActivities.map((a) => `“${a}”`).join(', ') : 'the affected step';
 
@@ -297,11 +311,11 @@ function DesignEditor({ design, navigate }: { design: DesignRecord; navigate: (p
         subtitle={<>Created {fmtInstant(design.createdAt)} · updated {fmtInstant(design.updatedAt)}</>}
         actions={
           <>
-            <Select className="!w-auto !py-1 text-xs" value={draft.status} onChange={(e) => setDraft({ ...draft, status: e.target.value as DesignStatus })} aria-label="Status">
+            <Select className="!w-auto !py-1 text-xs" value={draft.status} onChange={(e) => setDraft({ ...draft, status: e.target.value as DesignStatus })} aria-label="Design status">
               {(['draft', 'ready', 'approved', 'rejected'] as const).map((s) => <option key={s}>{s}</option>)}
             </Select>
             <Button size="sm" variant="ghost" icon="trash" onClick={() => confirm('Delete this design?') && dispatch({ type: 'DELETE_DESIGN', id: design.id })} aria-label="Delete design" />
-            <Button size="sm" variant="primary" icon="save" disabled={!dirty && !(metric && targetCheck.value !== undefined && targetCheck.value !== savedTarget?.value) || titleInvalid} onClick={save}>
+            <Button size="sm" variant="primary" icon="save" disabled={saveDisabled} onClick={save}>
               {dirty ? 'Save' : 'Saved'}
             </Button>
           </>
@@ -346,7 +360,7 @@ function DesignEditor({ design, navigate }: { design: DesignRecord; navigate: (p
                     key={l.id}
                     type="button"
                     aria-pressed={sel}
-                    onClick={() => setDraft({ ...draft, lever: sel ? null : l.id })}
+                    onClick={() => setLever(sel ? null : l.id)}
                     className={cx('relative rounded-lg border px-3 py-2 text-left transition', sel ? 'border-brand-500 bg-brand-50 ring-1 ring-brand-200' : 'border-slate-200 hover:border-slate-300')}
                   >
                     <div className="flex items-center justify-between gap-1">
@@ -507,8 +521,11 @@ function DesignEditor({ design, navigate }: { design: DesignRecord; navigate: (p
       <div className="flex flex-wrap items-center justify-end gap-2">
         <span className={cx('mr-auto inline-flex items-center gap-1 text-xs', dirty ? 'font-medium text-amber-700' : 'text-emerald-700')}>
           <Icon name={dirty ? 'info' : 'check'} className="h-3.5 w-3.5" />
-          {dirty ? 'Unsaved changes — press Save' : `Saved ${fmtInstant(design.updatedAt)} in this browser (current scope)`}
+          {dirty ? 'Unsaved changes' : `Saved ${fmtInstant(design.updatedAt)} in this browser (current scope)`}
         </span>
+        <Button variant="secondary" icon="save" disabled={saveDisabled} onClick={save}>
+          {dirty ? 'Save design' : 'Saved'}
+        </Button>
         <Button onClick={() => { if (dirty) save(); navigate('model'); }} icon="shapes">Draw To-be model</Button>
         {evaluation === 'quantitative' ? (
           <Button variant="primary" iconRight="arrowRight" onClick={() => { if (dirty) save(); navigate('refine'); }}>Evaluate scenario</Button>

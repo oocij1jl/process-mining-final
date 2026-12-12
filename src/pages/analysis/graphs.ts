@@ -163,9 +163,13 @@ export function roleColors(ra: ResourceAnalysis): Map<string, string> {
   const roles = [...new Set(ra.resources.flatMap((r) => r.roles))].sort();
   return new Map(roles.map((r, i) => [r, ROLE_PALETTE[i % ROLE_PALETTE.length]!]));
 }
+const ROLE_ACRONYMS = new Set(['foh', 'qa', 'it', 'id', 'av', 'led', 'pa', 'hr', 'vip']);
 export function roleLabel(role: string): string {
-  const t = role.replace(/[_-]+/g, ' ').trim();
-  return t ? t[0]!.toUpperCase() + t.slice(1) : role;
+  const words = role.replace(/[_-]+/g, ' ').trim().split(/\s+/).filter(Boolean);
+  if (!words.length) return role;
+  return words
+    .map((w, i) => (ROLE_ACRONYMS.has(w.toLowerCase()) ? w.toUpperCase() : i === 0 ? w[0]!.toUpperCase() + w.slice(1) : w))
+    .join(' ');
 }
 
 export function handoffGraph(ra: ResourceAnalysis, focus: ReadonlySet<string>, minCount: number, highlight?: Highlight | null) {
@@ -201,4 +205,58 @@ export function readableHandoffThreshold(ra: ResourceAnalysis, keep = 24): numbe
   if (ra.handoffs.length <= keep + 6) return 1;
   const counts = ra.handoffs.map((h) => h.count).sort((a, b) => b - a);
   return Math.max(1, counts[keep - 1] ?? 1);
+}
+
+/* ------------------------------ Role hand-overs ------------------------------ */
+
+export const gNode = (role: string) => `g:${role}`;
+export const gEdge = (from: string, to: string) => `rh:${JSON.stringify([from, to])}`;
+
+export function parseRoleEdgeId(id: string): [string, string] | null {
+  if (!id.startsWith('rh:')) return null;
+  try {
+    const v = JSON.parse(id.slice(3)) as unknown;
+    return Array.isArray(v) && v.length === 2 ? [String(v[0]), String(v[1])] : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Role-level hand-over network straight from the engine's
+ * ResourceAnalysis.roleHandoffs (counts and kinds are engine values).
+ * `minCount` is a display filter only.
+ */
+export function roleHandoffGraph(ra: ResourceAnalysis, minCount: number, highlight?: Highlight | null) {
+  const rh = ra.roleHandoffs;
+  if (!rh) return null;
+  const colors = roleColors(ra);
+  const shown = rh.handoffs.filter((h) => h.count >= minCount);
+  const hl = highlight && (highlight.nodes.size || highlight.edges.size) ? highlight : null;
+  const members = (role: string) => ra.resources.filter((r) => r.roles.includes(role)).length;
+  const outCount = (role: string) => rh.handoffs.filter((h) => h.from === role).reduce((s, h) => s + h.count, 0);
+  const nodes: GraphNodeSpec[] = [...rh.roles].sort().map((role) => ({
+    id: gNode(role),
+    label: roleLabel(role),
+    kind: 'resource',
+    primary: plural(members(role), 'resource'),
+    secondary: `${outCount(role).toLocaleString('en-US')} hand-overs out`,
+    accent: colors.get(role),
+    isolated: !shown.some((h) => h.from === role || h.to === role),
+    dim: !!hl && !hl.nodes.has(gNode(role)),
+    highlight: !!hl && hl.nodes.has(gNode(role)),
+  }));
+  const edges: GraphEdgeSpec[] = shown.map((h) => {
+    const id = gEdge(h.from, h.to);
+    return {
+      id,
+      source: gNode(h.from),
+      target: gNode(h.to),
+      count: h.count,
+      label: h.kind === 'within_role' ? `${h.count.toLocaleString('en-US')} · within` : undefined,
+      dim: !!hl && !hl.edges.has(id),
+      highlight: !!hl && hl.edges.has(id),
+    };
+  });
+  return { nodes, edges, stats: { shownEdges: shown.length, totalEdges: rh.handoffs.length, shownTerminal: 0, totalTerminal: 0, hiddenNodes: 0 } as DisplayStats };
 }

@@ -109,12 +109,42 @@ export function CaseTimeline({ caseKey, onBack, backLabel }: { caseKey: string; 
  * Design draft from an engine Finding. The target KPI is preselected only when the
  * finding's metric is a current KPI (V03_CONTRACT §3 Design target selection).
  */
+/** Short verb per finding rule for automatic design titles (presentation only). */
+const RULE_VERB: Record<string, string> = {
+  slow_transition: 'Shorten',
+  rework: 'Reduce',
+  stage_readiness: 'Improve',
+  workload: 'Balance',
+  audience_queue: 'Shorten',
+  target_max: 'Lower',
+  target_min: 'Raise',
+};
+
+/** What a design is about, in a few words: the transition, the changed steps or the KPI. */
+export function designFocus(f: Finding | undefined, activities: readonly string[] = []): string {
+  if (f?.edge) return `${f.edge.from} → ${f.edge.to}`;
+  if (activities.length) return activities.length > 2 ? `${activities.slice(0, 2).join(' & ')} +${activities.length - 2}` : activities.join(' & ');
+  if (f) return kpiName(f.metricId);
+  return 'process';
+}
+
+const clip = (t: string) => (t.length > 72 ? `${t.slice(0, 71)}…` : t);
+
+/**
+ * Automatic design title: "<Lever>: <focus>" once a lever is chosen, otherwise
+ * "<verb from the finding rule>: <focus>". Never the engine's proposal sentence.
+ */
+export function autoDesignTitle(f: Finding | undefined, activities: readonly string[], leverLabel?: string | null): string {
+  const verb = leverLabel ?? (f ? RULE_VERB[findingRule(f) ?? ''] ?? 'Improve' : 'Improve');
+  return clip(`${verb}: ${designFocus(f, activities)}`);
+}
+
 export function designFromFinding(f: Finding, metrics: readonly Metric[], simulationAvailable: boolean): DesignRecord {
   const now = Date.now();
   const metricOk = metrics.some((m) => m.id === f.metricId);
   return {
     id: uid('design'),
-    title: f.proposal.length > 90 ? `${f.proposal.slice(0, 87)}…` : f.proposal,
+    title: autoDesignTitle(f, []),
     findingIds: [f.id],
     findingText: [f.text],
     changeNote: '',

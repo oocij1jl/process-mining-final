@@ -3,8 +3,9 @@ import { AnalysisProvider } from './state/analysis';
 import { StoreProvider, useStore } from './state/store';
 import type { PageId } from './state/types';
 import { CaseDrawer } from './components/cases';
-import { ScopeBar, Sidebar, Toasts, useHashRoute } from './components/layout';
+import { ScopeBar, Sidebar, Toasts, LoadOutcomeToast, useHashRoute } from './components/layout';
 import { ErrorBoundary, cx } from './components/ui';
+import { SampleSession } from './samples/sampleSession';
 import { OverviewPage } from './pages/OverviewPage';
 import { AnalysisPage } from './pages/AnalysisPage';
 import { DesignPage } from './pages/DesignPage';
@@ -66,6 +67,8 @@ function Shell() {
       </div>
       <CaseDrawer />
       <Toasts />
+      <LoadOutcomeToast />
+      <SampleSession />
     </div>
   );
 }

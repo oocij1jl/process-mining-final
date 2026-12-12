@@ -20,7 +20,9 @@ export function relationTo(ws: ProcessWorkspace, current: { datasetId?: string; 
   return 'other case filter';
 }
 
-const count = (ws: ProcessWorkspace) => ws.targets.length + ws.designs.length + ws.scenarios.length + ws.plans.length;
+/** Gate scenarios and generic queue scenarios are both what-if scenarios. */
+const scenarioCount = (ws: ProcessWorkspace) => ws.scenarios.length + (ws.genericScenarios?.length ?? 0);
+const count = (ws: ProcessWorkspace) => ws.targets.length + ws.designs.length + scenarioCount(ws) + ws.plans.length;
 
 export function useOtherScopes(): [string, ProcessWorkspace][] {
   const { state } = useStore();
@@ -85,7 +87,7 @@ function HistoryRow({ wsKey, ws, relation, open, onToggle }: { wsKey: string; ws
         <Td className="text-xs">{processLabel(ws.meta.scope.processKey, festival)}</Td>
         <Td className="text-xs">{ws.meta.legacy ? 'not recorded' : f.dateFrom || f.dateTo ? `${f.dateFrom || '…'} → ${f.dateTo || '…'}` : 'all cases'}</Td>
         <Td align="right" className="text-xs">
-          {ws.targets.length} targets · {ws.designs.length} designs · {ws.scenarios.length} scenarios · {ws.plans.length} plans
+          {plural(ws.targets.length, 'target')} · {plural(ws.designs.length, 'design')} · {plural(scenarioCount(ws), 'scenario')} · {plural(ws.plans.length, 'plan')}
         </Td>
         <Td align="right">
           <div className="flex justify-end gap-1">
@@ -109,9 +111,16 @@ function HistoryRow({ wsKey, ws, relation, open, onToggle }: { wsKey: string; ws
               </div>
               <div>
                 <div className="font-semibold">Scenarios</div>
-                {ws.scenarios.length
-                  ? ws.scenarios.map((s) => <div key={s.id}>rev {s.revision}: {s.baseline.gateCount} → {s.candidate.gateCount} gates · {s.provider} · {fmtInstant(s.createdAt)}</div>)
-                  : '—'}
+                {scenarioCount(ws) ? (
+                  <>
+                    {ws.scenarios.map((s) => <div key={s.id}>Gate scenario rev {s.revision}: {s.baseline.gateCount} → {s.candidate.gateCount} gates · {fmtInstant(s.createdAt)}</div>)}
+                    {(ws.genericScenarios ?? []).map((s) => (
+                      <div key={s.id}>Queue scenario rev {s.revision}: {s.params.baselineServers ?? '?'} → {s.params.candidateServers ?? '?'} servers · {fmtInstant(s.createdAt)}</div>
+                    ))}
+                  </>
+                ) : (
+                  '—'
+                )}
               </div>
               <div>
                 <div className="font-semibold">Plans</div>

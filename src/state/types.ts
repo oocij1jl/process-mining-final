@@ -86,6 +86,8 @@ export interface AnalysisFocus {
   edge?: { from: string; to: string };
   activity?: string;
   findingId?: string;
+  /** Open the first engine finding of this rule once findings for the new scope are ready. */
+  findingRule?: string;
 }
 
 export interface ViewState {

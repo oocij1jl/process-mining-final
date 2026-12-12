@@ -38,11 +38,15 @@ import {
   roleLabel,
   serviceFor,
   startEdgeId,
+  gEdge,
+  gNode,
+  parseRoleEdgeId,
+  roleHandoffGraph,
   type GapType,
   type Highlight,
 } from './analysis/graphs';
 import { CaseList, CaseTimeline, FindingCard, designFromFinding, findingRule } from './analysis/inspector';
-import { GraphHelp, ModeSummary } from './analysis/summary';
+import { ModeSummary, festivalReworkKpiId, type HandoverView, type ReworkView } from './analysis/summary';
 import { PatternsPanel, ReplayBar, ReworkPanel, VariantList } from './analysis/modes';
 
 const MODES: { id: AnalysisMode; label: string; icon: IconName; question: string; help: string }[] = [
@@ -50,7 +54,7 @@ const MODES: { id: AnalysisMode; label: string; icon: IconName; question: string
   { id: 'performance', label: 'Performance', icon: 'clock', question: 'Where should we investigate delays?', help: 'Arrows are coloured by the average time between steps. Red = slower. Each value shows how many observations it is based on.' },
   { id: 'variants', label: 'Variants', icon: 'route', question: 'What are the most common paths?', help: 'A variant is one exact path through the process. Pick one to see it on the map and the cases that followed it.' },
   { id: 'rework', label: 'Rework', icon: 'repeat', question: 'Which steps are repeated?', help: 'Where the same activity happens more than once in a case. Repetition is not automatically an error.' },
-  { id: 'handover', label: 'Hand-overs', icon: 'users', question: 'Who passes work to whom?', help: 'An arrow means one resource’s step was directly followed by another resource’s step in the same case (WTN-inspired). Colour = role.' },
+  { id: 'handover', label: 'Hand-overs', icon: 'users', question: 'Who passes work to whom?', help: 'An arrow means one step was directly followed by a step of a different resource in the same case (WTN-inspired). “Roles” groups resources by their recorded role; “Resources” shows each person or team. Counts are observed sequences, not proof of communication.' },
   { id: 'patterns', label: 'Patterns', icon: 'branch', question: 'Which execution patterns are observed?', help: 'Observed sequences, alternative next steps, loops and overlapping activities (ICN-inspired). Candidates only — not proven gateways.' },
   { id: 'replay', label: 'Replay', icon: 'play', question: 'How do cases progress over time?', help: 'Play the log over time: each case sits on its latest recorded activity. Only recorded states are shown; no waiting is invented.' },
 ];
@@ -87,12 +91,16 @@ function Explorer({ navigate }: { navigate: (p: PageId) => void }) {
   const [replayFrame, setReplayFrame] = useState<ReplayFrame | null>(null);
   const [fullscreen, setFullscreen] = useState(false);
   const [rankdir, setRankdir] = useState<'TB' | 'LR'>('TB');
+  const [handoverPref, setHandoverPref] = useState<HandoverView | null>(null);
+  const [reworkView, setReworkView] = useState<ReworkView>('festival');
 
   // Large hand-over networks start with a readable display threshold (labelled; results unchanged).
   const raForDefault = resources?.status === 'ok' ? resources.data : null;
+  const rolesShown = !!raForDefault?.roleHandoffs && (handoverPref ?? 'roles') === 'roles';
   useEffect(() => {
-    setMinWtn(raForDefault ? readableHandoffThreshold(raForDefault) : 1);
-  }, [raForDefault]);
+    // The role network is small enough to show in full; the resource network starts with a readable threshold.
+    setMinWtn(raForDefault && !rolesShown ? readableHandoffThreshold(raForDefault) : 1);
+  }, [raForDefault, rolesShown]);
 
   // Reset transient selection when the analysis scope changes.
   useEffect(() => {
@@ -117,16 +125,26 @@ function Explorer({ navigate }: { navigate: (p: PageId) => void }) {
     if (inspector.kind === 'case') setInspector({ kind: 'none' });
   };
 
+  const showFindingRef = useRef<(f: Finding) => void>(() => undefined);
   // Cross-page focus request (e.g. Monitor → "show on map").
   const focusReq = state.view.analysisFocus;
   useEffect(() => {
     if (!focusReq) return;
+    if (focusReq.findingRule) {
+      // Wait for the findings of the newly selected process, then open the matching one.
+      if (findings?.status !== 'ok') return;
+      const f = findings.data.find((x) => findingRule(x) === focusReq.findingRule);
+      dispatch({ type: 'SET_VIEW', view: { analysisFocus: null } });
+      if (f) showFindingRef.current(f);
+      else setMode(focusReq.mode);
+      return;
+    }
     setMode(focusReq.mode);
     if (focusReq.edge) setSelection({ type: 'edge', id: edgeId(focusReq.edge.from, focusReq.edge.to) });
     else if (focusReq.activity) setSelection({ type: 'node', id: nodeId(focusReq.activity) });
     if (focusReq.findingId) setInspector({ kind: 'finding', id: focusReq.findingId });
     dispatch({ type: 'SET_VIEW', view: { analysisFocus: null } });
-  }, [focusReq, dispatch, setMode]);
+  }, [focusReq, dispatch, setMode, findings]);
 
   useEffect(() => {
     if (!fullscreen) return;
@@ -141,6 +159,14 @@ function Explorer({ navigate }: { navigate: (p: PageId) => void }) {
   const vs = variants?.status === 'ok' ? variants.data : null;
   const fs = useMemo(() => (findings?.status === 'ok' ? findings.data : []), [findings]);
   const ae = activityEvidence?.status === 'ok' ? activityEvidence.data : null;
+  // Roles are the default hand-over view whenever the engine provides role-level hand-overs.
+  const handoverView: HandoverView = ra?.roleHandoffs ? handoverPref ?? 'roles' : 'resources';
+  const changeHandoverView = (v: HandoverView) => {
+    setHandoverPref(v);
+    setSelection(null);
+  };
+  const festivalRework = !!festivalReworkKpiId(!!state.dataset?.festival, scope?.processKey ?? '') && !!a.rework;
+  const effectiveReworkView: ReworkView = festivalRework ? reworkView : 'generic';
   const selectedVariant = vs?.find((v) => v.id === variantId) ?? null;
   const caseKey = inspector.kind === 'case' ? inspector.caseKey : null;
   const activeFinding = inspector.kind === 'finding' ? fs.find((f) => f.id === inspector.id) ?? null : null;
@@ -151,17 +177,24 @@ function Explorer({ navigate }: { navigate: (p: PageId) => void }) {
       const t = traceByKey.get(caseKey);
       if (!t) return null;
       if (mode === 'handover') {
+        // Use the engine's own resource / role identities (never display names) for the case path.
         const nodes = new Set<string>();
         const edges = new Set<string>();
-        let prev: string | null = null;
-        for (const e of t.sequence) {
-          if (!e.resource) {
-            prev = null;
-            continue;
+        if (handoverView === 'roles' && ra?.roleHandoffs) {
+          for (const h of ra.roleHandoffs.handoffs) {
+            if (!h.caseKeys.includes(caseKey)) continue;
+            nodes.add(gNode(h.from));
+            nodes.add(gNode(h.to));
+            edges.add(gEdge(h.from, h.to));
           }
-          nodes.add(rNode(e.resource));
-          if (prev && prev !== e.resource) edges.add(hEdge(prev, e.resource));
-          prev = e.resource;
+        } else if (ra) {
+          for (const h of ra.handoffs) {
+            if (!h.caseKeys.includes(caseKey)) continue;
+            nodes.add(rNode(h.from));
+            nodes.add(rNode(h.to));
+            edges.add(hEdge(h.from, h.to));
+          }
+          for (const r of ra.resources) if (r.caseKeys.includes(caseKey)) nodes.add(rNode(r.resource));
         }
         return { nodes, edges };
       }
@@ -171,12 +204,20 @@ function Explorer({ navigate }: { navigate: (p: PageId) => void }) {
     if (activeFinding?.edge && mode !== 'handover') return edgesHighlight([activeFinding.edge]);
     if (mode === 'patterns' && patternHl) return patternHl;
     if (mode === 'rework' && dfgData) {
+      if (effectiveReworkView === 'festival' && a.rework) {
+        // Festival rule: highlight the rule's recheck / repeated activities and their self-loops.
+        const ruleActs = new Set([...a.rework.explicitActivities, ...a.rework.repeatedActivities]);
+        const present = dfgData.nodes.map((n) => n.activity).filter((x) => ruleActs.has(x));
+        const loops = dfgData.edges.filter((e) => e.from === e.to && ruleActs.has(e.from));
+        if (present.length || loops.length) return edgesHighlight(loops, present);
+        return null;
+      }
       const loops = dfgData.edges.filter((e) => e.from === e.to);
       const repeated = ae ? ae.activities.filter((x) => x.extraOccurrenceCount > 0).map((x) => x.activity) : [];
       if (loops.length || repeated.length) return edgesHighlight(loops, repeated);
     }
     return null;
-  }, [caseKey, traceByKey, mode, selectedVariant, activeFinding, patternHl, dfgData, ae]);
+  }, [caseKey, traceByKey, mode, selectedVariant, activeFinding, patternHl, dfgData, ae, effectiveReworkView, a.rework, handoverView, ra]);
 
   /* ---------- graph spec ---------- */
   const perfScale = useMemo(() => {
@@ -204,7 +245,11 @@ function Explorer({ navigate }: { navigate: (p: PageId) => void }) {
   }, [mode, replayFrame]);
 
   const graph = useMemo(() => {
-    if (mode === 'handover') return ra ? handoffGraph(ra, focus, minWtn, highlight) : null;
+    if (mode === 'handover') {
+      if (!ra) return null;
+      if (handoverView === 'roles' && ra.roleHandoffs) return roleHandoffGraph(ra, minWtn, highlight);
+      return handoffGraph(ra, focus, minWtn, highlight);
+    }
     if (!dfgData) return null;
     const gaps = perf?.gaps ?? null;
     const aeBy = ae ? new Map(ae.activities.map((x) => [x.activity, x])) : null;
@@ -233,6 +278,12 @@ function Explorer({ navigate }: { navigate: (p: PageId) => void }) {
           const s = serviceFor(gaps, n.activity);
           return { primary: n.count.toLocaleString('en-US'), secondary: s ? `service ${fmtMinutes(s.meanMin)} · n=${s.n}` : 'no service time' };
         }
+        if (mode === 'rework' && effectiveReworkView === 'festival' && a.rework) {
+          const isRule = a.rework.explicitActivities.includes(n.activity) || a.rework.repeatedActivities.includes(n.activity);
+          const x = aeBy?.get(n.activity);
+          if (isRule) return { accent: '#f59e0b', badgeTone: 'amber', badge: 'rule', secondary: x ? `${plural(x.occurrenceCaseKeys.length, 'case')} · ${x.occurrenceCount} total` : undefined };
+          return {};
+        }
         if (mode === 'rework' && aeBy) {
           const x = aeBy.get(n.activity);
           if (x && x.extraOccurrenceCount > 0) {
@@ -249,7 +300,7 @@ function Explorer({ navigate }: { navigate: (p: PageId) => void }) {
         return {};
       },
     });
-  }, [mode, ra, focus, minWtn, highlight, dfgData, perf, ae, minDfg, perfMetric, perfScale, replayBadges]);
+  }, [mode, ra, focus, minWtn, highlight, dfgData, perf, ae, minDfg, perfMetric, perfScale, replayBadges, handoverView, effectiveReworkView, a.rework]);
 
   const onSelect = useCallback((s: GraphSelection) => {
     setSelection(s);
@@ -284,8 +335,12 @@ function Explorer({ navigate }: { navigate: (p: PageId) => void }) {
     setInspector({ kind: 'finding', id: f.id });
   };
 
+  showFindingRef.current = showFinding;
+
   const modeMeta = MODES.find((m) => m.id === mode)!;
-  const minMax = mode === 'handover' ? Math.max(1, ...(ra?.handoffs.map((h) => h.count) ?? [1])) : Math.max(1, ...(dfgData?.edges.map((e) => e.count) ?? [1]));
+  const minMax = mode === 'handover'
+    ? Math.max(1, ...((handoverView === 'roles' && ra?.roleHandoffs ? ra.roleHandoffs.handoffs : ra?.handoffs)?.map((h) => h.count) ?? [1]))
+    : Math.max(1, ...(dfgData?.edges.map((e) => e.count) ?? [1]));
 
   /* ---------- inspector ---------- */
   let inspectorBody: ReactNode;
@@ -301,12 +356,14 @@ function Explorer({ navigate }: { navigate: (p: PageId) => void }) {
         <CaseList caseKeys={activeFinding.caseKeys} onPick={pickCase} label={activeFinding.evidenceKind === 'metric_contributors' ? 'Cases contributing to the metric' : 'Evidence cases'} />
       </div>
     );
+  } else if (mode === 'handover' && ra && handoverView === 'roles' && ra.roleHandoffs) {
+    inspectorBody = <RoleHandoverInspector ra={ra} selection={selection} onSelect={setSelection} onPick={pickCase} onShowResources={() => changeHandoverView('resources')} />;
   } else if (mode === 'handover' && ra) {
     inspectorBody = <HandoverInspector ra={ra} selection={selection} onSelect={setSelection} onPick={pickCase} />;
   } else if (mode === 'variants' && vs && selectedVariant && !selection) {
     inspectorBody = <VariantInspector v={selectedVariant} onPick={pickCase} />;
   } else if (mode === 'rework' && !selection) {
-    inspectorBody = <ReworkPanel dfg={dfgData} onPick={pickCase} onSelectActivity={(act) => setSelection({ type: 'node', id: nodeId(act) })} />;
+    inspectorBody = <ReworkPanel dfg={dfgData} view={effectiveReworkView} onView={setReworkView} onPick={pickCase} onSelectActivity={(act) => setSelection({ type: 'node', id: nodeId(act) })} />;
   } else if (mode === 'patterns' && !selection) {
     inspectorBody = <PatternsPanel onHighlight={setPatternHl} onPick={pickCase} />;
   } else if (selection && dfgData) {
@@ -340,7 +397,7 @@ function Explorer({ navigate }: { navigate: (p: PageId) => void }) {
   /* ---------- toolbar ---------- */
   const stats = graph?.stats;
   const toolbar = (
-    <div className="flex flex-wrap items-center gap-x-4 gap-y-2 border-b border-slate-100 px-3 py-2">
+    <div key={`${mode}|${handoverView}`} className="flex flex-wrap items-center gap-x-4 gap-y-2 border-b border-slate-100 px-3 py-2">
       {(mode === 'frequency' || mode === 'performance' || mode === 'handover' || mode === 'rework') && (
         <label className="flex items-center gap-2 text-xs text-slate-600" title="Display filter only. Calculations, findings and exports always use every transition.">
           <Icon name="filter" className="h-3.5 w-3.5 text-slate-400" />
@@ -369,11 +426,23 @@ function Explorer({ navigate }: { navigate: (p: PageId) => void }) {
           ]}
         />
       )}
-      {mode === 'handover' && ra && <RoleFilter ra={ra} focus={focus} onChange={changeFocus} />}
-      {mode === 'handover' && ra && <ResourceFocus all={ra.resources.map((r) => r.resource)} focus={focus} onChange={changeFocus} />}
+      {mode === 'handover' && ra?.roleHandoffs && (
+        <Segmented<HandoverView>
+          size="sm"
+          ariaLabel="Hand-over network level"
+          value={handoverView}
+          onChange={changeHandoverView}
+          options={[
+            { id: 'roles', label: 'Roles', title: 'Hand-overs grouped by the recorded resource role' },
+            { id: 'resources', label: 'Resources', title: 'Hand-overs between individual resources' },
+          ]}
+        />
+      )}
+      {mode === 'handover' && ra && handoverView === 'resources' && <RoleFilter ra={ra} focus={focus} onChange={changeFocus} />}
+      {mode === 'handover' && ra && handoverView === 'resources' && <ResourceFocus all={ra.resources.map((r) => r.resource)} focus={focus} onChange={changeFocus} />}
       {stats && (mode === 'frequency' || mode === 'performance' || mode === 'handover' || mode === 'rework') && (
         <span className="text-xs text-slate-500 tabular">
-          Showing <b className="text-slate-700">{stats.shownEdges}</b> of {plural(stats.totalEdges, mode === 'handover' ? 'hand-over pair' : 'transition')}
+          Showing <b className="text-slate-700">{stats.shownEdges}</b> of {plural(stats.totalEdges, mode === 'handover' ? (handoverView === 'roles' ? 'role pair' : 'hand-over pair') : 'transition')}
           {stats.shownEdges < stats.totalEdges && <Badge tone="brand" className="ml-1.5">display filter · results unchanged</Badge>}
           {mode === 'handover' && !!stats.hiddenNodes && <span className="ml-1.5">· {plural(stats.hiddenNodes, 'resource')} without a visible arrow hidden</span>}
           {stats.shownEdges < stats.totalEdges && (
@@ -475,14 +544,24 @@ function Explorer({ navigate }: { navigate: (p: PageId) => void }) {
           aria-label="Process graph"
         >
           {toolbar}
-          <ModeSummary mode={mode} question={modeMeta.question} perfMetric={perfMetric} onPickEdge={(f, t) => setSelection({ type: 'edge', id: edgeId(f, t) })} onPickHandoff={(f, t) => setSelection({ type: 'edge', id: hEdge(f, t) })} onPickVariant={(id) => { setVariantId(id); setInspector({ kind: 'none' }); setSelection(null); }} />
+          <ModeSummary
+            mode={mode}
+            question={modeMeta.question}
+            guide={{ label: modeMeta.label, text: modeMeta.help }}
+            perfMetric={perfMetric}
+            reworkView={effectiveReworkView}
+            handoverView={handoverView}
+            onPickEdge={(f, t) => setSelection({ type: 'edge', id: edgeId(f, t) })}
+            onPickHandoff={(f, t) => setSelection({ type: 'edge', id: hEdge(f, t) })}
+            onPickRoleHandoff={(f, t) => setSelection({ type: 'edge', id: gEdge(f, t) })}
+            onPickVariant={(id) => { setVariantId(id); setInspector({ kind: 'none' }); setSelection(null); }}
+          />
           <div className="flex min-h-0 flex-1">
             {mode === 'variants' && vs && (
               <VariantList variants={vs} selected={variantId} onSelect={(id) => { setVariantId(id); setInspector({ kind: 'none' }); setSelection(null); }} />
             )}
             <div className="relative min-h-[440px] min-w-0 flex-1 bg-slate-50/40">
               {canvas}
-              <GraphHelp key={mode} label={modeMeta.label} text={modeMeta.help} />
             </div>
           </div>
           {mode === 'replay' && <ReplayBar variants={vs ?? []} onFrame={setReplayFrame} />}
@@ -497,7 +576,8 @@ function Explorer({ navigate }: { navigate: (p: PageId) => void }) {
               </button>
             )}
           </div>
-          {inspectorBody}
+          {/* Keyed per view so a view change remounts instead of patching (robust to translated DOM). */}
+          <div key={`${mode}|${handoverView}|${inspector.kind}|${inspector.kind === 'case' ? inspector.caseKey : inspector.kind === 'finding' ? inspector.id : ''}|${selection?.id ?? ''}`}>{inspectorBody}</div>
         </aside>
       </div>
     </div>
@@ -879,9 +959,7 @@ function HandoverInspector({ ra, selection, onSelect, onPick }: { ra: ResourceAn
               ))}
             </ul>
           ) : (
-            <Unavailable fn="getResourceAnalysis" title="Activity pairs not provided by this engine build">
-              The hand-over count and its cases are shown; the per-activity breakdown arrives with the v0.3 engine (HandoffSummary.activityPairs).
-            </Unavailable>
+            <p className="text-[12px] text-slate-500">The activity breakdown is not available for this hand-over. Its count and cases are shown below.</p>
           )}
         </div>
         <CaseList caseKeys={selHandoff.caseKeys} onPick={onPick} />
@@ -915,6 +993,136 @@ function HandoverInspector({ ra, selection, onSelect, onPick }: { ra: ResourceAn
       ) : (
         <Notice tone="info" title="No hand-overs in this scope">Consecutive steps share a resource or have a missing one, so no arrow is drawn.</Notice>
       )}
+    </div>
+  );
+}
+
+/** Role-level hand-overs from ResourceAnalysis.roleHandoffs (engine values; grouping below is display only). */
+function RoleHandoverInspector({
+  ra,
+  selection,
+  onSelect,
+  onPick,
+  onShowResources,
+}: {
+  ra: ResourceAnalysis;
+  selection: GraphSelection;
+  onSelect: (s: GraphSelection) => void;
+  onPick: (k: string) => void;
+  onShowResources: () => void;
+}) {
+  const rh = ra.roleHandoffs!;
+  const colors = roleColors(ra);
+  const pair = selection?.type === 'edge' ? parseRoleEdgeId(selection.id) : null;
+  const selEdge = pair ? rh.handoffs.find((h) => h.from === pair[0] && h.to === pair[1]) : undefined;
+  const selRole = selection?.type === 'node' && selection.id.startsWith('g:') ? selection.id.slice(2) : null;
+  const totals = (
+    <div className="grid grid-cols-3 gap-3 rounded-lg bg-slate-50 px-3 py-2.5">
+      <Metric label="Across roles" value={rh.crossRoleCount} />
+      <Metric label="Within a role" value={rh.withinRoleCount} />
+      <Metric label="No role" value={rh.unclassifiedCount} sub="a resource has no role" />
+    </div>
+  );
+  const edgeRow = (h: (typeof rh.handoffs)[number], label: string) => (
+    <li key={`${h.from}>${h.to}`}>
+      <button type="button" className="flex w-full items-center justify-between gap-2 rounded-md px-2 py-1 text-left text-[13px] hover:bg-slate-50" onClick={() => onSelect({ type: 'edge', id: gEdge(h.from, h.to) })}>
+        <span className="truncate">{label}</span>
+        <span className="flex items-center gap-1.5">
+          {h.kind === 'within_role' && <Badge>within</Badge>}
+          <span className="tabular text-slate-500">{h.count}</span>
+        </span>
+      </button>
+    </li>
+  );
+
+  if (selEdge) {
+    const reverse = rh.handoffs.find((h) => h.from === selEdge.to && h.to === selEdge.from);
+    const byResource = new Map<string, { from: string; to: string; count: number; cases: Set<string> }>();
+    const byActivity = new Map<string, { from: string; to: string; count: number }>();
+    for (const o of selEdge.observations) {
+      const rk = JSON.stringify([o.from.resourceKey, o.to.resourceKey]);
+      const r = byResource.get(rk) ?? { from: o.from.resourceKey, to: o.to.resourceKey, count: 0, cases: new Set<string>() };
+      r.count += 1;
+      r.cases.add(o.from.caseKey);
+      byResource.set(rk, r);
+      const ak = JSON.stringify([o.from.activity, o.to.activity]);
+      const x = byActivity.get(ak) ?? { from: o.from.activity, to: o.to.activity, count: 0 };
+      x.count += 1;
+      byActivity.set(ak, x);
+    }
+    return (
+      <div className="space-y-4">
+        <Title kicker={selEdge.kind === 'within_role' ? 'Hand-over within a role' : 'Hand-over across roles'} title={`${roleLabel(selEdge.from)} → ${roleLabel(selEdge.to)}`} />
+        <div className="grid grid-cols-3 gap-3 rounded-lg bg-slate-50 px-3 py-2.5">
+          <Metric label="Hand-overs" value={selEdge.count} />
+          <Metric label="Cases" value={selEdge.caseKeys.length} />
+          <Metric label="Opposite direction" value={reverse?.count ?? 0} />
+        </div>
+        <div>
+          <SectionLabel right={<InfoTip>Each row groups the engine’s recorded observations for this role pair.</InfoTip>}>Which steps were handed over</SectionLabel>
+          <ul className="space-y-0.5 text-[13px]">
+            {[...byActivity.values()].sort((x, y) => y.count - x.count).map((x) => (
+              <li key={`${x.from}>${x.to}`} className="flex justify-between gap-2 px-2 py-0.5"><span className="truncate">{x.from} → {x.to}</span><span className="tabular text-slate-500">{x.count}</span></li>
+            ))}
+          </ul>
+        </div>
+        <div>
+          <SectionLabel>Between which resources</SectionLabel>
+          <ul className="space-y-0.5 text-[13px]">
+            {[...byResource.values()].sort((x, y) => y.count - x.count).slice(0, 12).map((x) => (
+              <li key={`${x.from}>${x.to}`}>
+                <button type="button" className="flex w-full items-center justify-between gap-2 rounded-md px-2 py-1 text-left hover:bg-slate-50" onClick={() => onPick([...x.cases][0]!)} title="Open the first case of this pair">
+                  <span className="min-w-0 text-[12.5px] leading-snug">
+                    <span className="block break-words">{resourceLabel(x.from)}</span>
+                    <span className="block break-words text-slate-500">→ {resourceLabel(x.to)}</span>
+                  </span>
+                  <span className="tabular text-slate-500">{x.count}</span>
+                </button>
+              </li>
+            ))}
+          </ul>
+          {byResource.size > 12 && <p className="mt-1 px-2 text-[11.5px] text-slate-500">+{byResource.size - 12} more resource pairs. <button type="button" className="font-medium text-brand-700 hover:underline" onClick={onShowResources}>Open the resource network</button></p>}
+        </div>
+        <CaseList caseKeys={selEdge.caseKeys} onPick={onPick} />
+      </div>
+    );
+  }
+  if (selRole) {
+    const members = ra.resources.filter((r) => r.roles.includes(selRole)).sort((x, y) => y.instances - x.instances);
+    const out = rh.handoffs.filter((h) => h.from === selRole).sort((x, y) => y.count - x.count);
+    const inc = rh.handoffs.filter((h) => h.to === selRole && h.from !== selRole).sort((x, y) => y.count - x.count);
+    return (
+      <div className="space-y-4">
+        <div className="flex items-center gap-2">
+          <span className="h-3 w-3 rounded-full" style={{ background: colors.get(selRole) }} />
+          <Title kicker="Role" title={roleLabel(selRole)} />
+        </div>
+        {out.length > 0 && <div><SectionLabel>Passes work to</SectionLabel><ul className="space-y-0.5">{out.map((h) => edgeRow(h, `→ ${roleLabel(h.to)}`))}</ul></div>}
+        {inc.length > 0 && <div><SectionLabel>Receives work from</SectionLabel><ul className="space-y-0.5">{inc.map((h) => edgeRow(h, `${roleLabel(h.from)} →`))}</ul></div>}
+        <div>
+          <SectionLabel>{plural(members.length, 'resource')} with this role</SectionLabel>
+          <ul className="space-y-0.5 text-[13px]">
+            {members.slice(0, 15).map((r) => (
+              <li key={r.resource} className="flex justify-between gap-2 px-2 py-0.5"><span className="truncate">{resourceLabel(r.resource)}</span><span className="tabular text-slate-500">{r.instances} steps</span></li>
+            ))}
+          </ul>
+          {members.length > 15 && <p className="mt-1 px-2 text-[11.5px] text-slate-500">+{members.length - 15} more</p>}
+        </div>
+      </div>
+    );
+  }
+  const top = [...rh.handoffs].sort((x, y) => y.count - x.count).slice(0, 10);
+  return (
+    <div className="space-y-4">
+      {totals}
+      <p className="text-[12px] leading-relaxed text-slate-500">
+        Counted when two consecutive steps of a case have two different known resources. “Within a role” means both resources share the same role.
+        {rh.unclassifiedCount > 0 && <span> {rh.unclassifiedCount.toLocaleString('en-US')} hand-overs have a resource without a recorded role and are left out of this view; the Resources view still counts them.</span>}
+      </p>
+      <div>
+        <SectionLabel>Most frequent role hand-overs</SectionLabel>
+        <ul className="space-y-0.5">{top.map((h) => edgeRow(h, `${roleLabel(h.from)} → ${roleLabel(h.to)}`))}</ul>
+      </div>
     </div>
   );
 }

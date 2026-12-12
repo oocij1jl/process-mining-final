@@ -15,7 +15,7 @@ import { planFromGenericScenario, planFromScenario } from '../state/plans';
 import { QUEUE_WAIT_METRIC_ID, gateScenarioAvailable } from '../festival/adapter';
 import { OtherScopesNote } from '../components/WorkspaceHistory';
 import type { GenericQueueParams, GenericScenarioRecord, PageId, ProcessWorkspace, ScenarioParams, ScenarioRecord } from '../state/types';
-import { caseLabel, fmtInstant, fmtMinutes, fmtNumber, fmtValue, plural } from '../lib/format';
+import { VIEWER_TIMEZONE, caseLabel, fmtInstant, fmtMinutes, fmtNumber, fmtValue, plural } from '../lib/format';
 import { kpiName } from '../lib/kpiCatalog';
 import { RequireData } from '../components/layout';
 import { ImpactMatrix, quadrant, QUADRANT_LABEL } from '../components/ImpactMatrix';
@@ -344,8 +344,101 @@ function GateScenario({ navigate }: { navigate: (p: PageId) => void }) {
           }))}
           onSelect={(id) => dispatch({ type: 'SELECT_SCENARIO', id })}
         />
+        <DayComparison params={p} />
       </div>
     </div>
+  );
+}
+
+/**
+ * Every recorded Festival day side by side, from the engine's getAudienceDays and
+ * compareAudienceGates (one call per day). Runs on all cases of the process, so it
+ * never changes the case filter used by the other pages. Modeled values only.
+ */
+function DayComparison({ params: p }: { params: ScenarioParams }) {
+  const { api, processTraces } = useAnalysis();
+  const { state } = useStore();
+  const timeZone = state.dataset?.metadata?.timezone ?? VIEWER_TIMEZONE;
+  const ready = !!p.baselineGates && !!p.candidateGates && (p.serviceMode === 'observed' || (!!p.assumedServiceSec && p.assumedServiceSec > 0));
+  const days = useMemo(
+    () => (hasCapability(api, 'getAudienceDays') ? callEngine(api, 'getAudienceDays', processTraces, timeZone) : null),
+    [api, processTraces, timeZone],
+  );
+  const rows = useMemo(() => {
+    if (!ready || days?.status !== 'ok' || !hasCapability(api, 'compareAudienceGates')) return null;
+    const service: GateInputOptions = p.serviceMode === 'observed' ? { serviceActivity: p.serviceActivity, mode: 'observed' } : { serviceActivity: p.serviceActivity, mode: 'assumed', serviceSec: p.assumedServiceSec! };
+    return days.data.days.map((d) => ({
+      day: d,
+      result: callEngine(api, 'compareAudienceGates', processTraces, {
+        day: { date: d.date, timeZone },
+        service,
+        baselineGates: p.baselineGates!,
+        candidateGates: p.candidateGates!,
+        assumeOneQualifiedWorkerPerGate: true,
+      }),
+    }));
+  }, [ready, days, api, processTraces, timeZone, p]);
+  if (!days) return null;
+  const pct = (b: number, c: number) => (b > 0 ? `${fmtNumber(((b - c) / b) * 100, 1)}%` : '—');
+  const triple = (m: number | null | undefined, p95: number | null | undefined, max: number | null | undefined) => (
+    <span className="tabular">
+      {m == null ? '—' : fmtMinutes(m)}
+      <span className="block text-[11px] text-slate-500">p95 {p95 == null ? '—' : fmtMinutes(p95)} · max {max == null ? '—' : fmtMinutes(max)}</span>
+    </span>
+  );
+  return (
+    <Card
+      title="Compare festival days"
+      subtitle={`All ${plural(processTraces.length, 'case')} of this process, one model run per day (${timeZone}). Does not change the case filter. Same arrivals and service times on both sides of each day.`}
+    >
+      <EngineGate result={days}>
+        {(a) =>
+          !ready ? (
+            <p className="text-[13px] text-slate-500">Set the parameters on the left to compare the days.</p>
+          ) : (
+            <Table>
+              <thead>
+                <tr>
+                  <Th>Day</Th>
+                  <Th align="right">Attempts · completed</Th>
+                  <Th align="right">Observed wait <span className="normal-case">(log)</span></Th>
+                  <Th align="right">{p.baselineGates} gates <span className="normal-case">(modeled)</span></Th>
+                  <Th align="right">{p.candidateGates} gates <span className="normal-case">(modeled)</span></Th>
+                  <Th align="right">Mean wait change</Th>
+                </tr>
+              </thead>
+              <tbody>
+                {(rows ?? []).map(({ day, result }) => (
+                  <tr key={day.date}>
+                    <Td className="whitespace-nowrap font-medium">{dayLabel.format(new Date(`${day.date}T12:00`))}</Td>
+                    <Td align="right" className="tabular">{fmtNumber(day.attemptCount)} · {fmtNumber(day.completedCount)}</Td>
+                    {result.status !== 'ok' ? (
+                      <Td className="text-xs text-slate-500" >{'message' in result ? String(result.message) : 'Not available'}</Td>
+                    ) : (
+                      <>
+                        <Td align="right">{triple(result.data.observedWait.meanWaitMin, result.data.observedWait.p95WaitMin, result.data.observedWait.maxWaitMin)}</Td>
+                        <Td align="right">{result.data.comparison ? triple(result.data.comparison.baseline.meanWaitMin, result.data.comparison.baseline.p95WaitMin, result.data.comparison.baseline.maxWaitMin) : '—'}</Td>
+                        <Td align="right">{result.data.comparison ? triple(result.data.comparison.candidate.meanWaitMin, result.data.comparison.candidate.p95WaitMin, result.data.comparison.candidate.maxWaitMin) : '—'}</Td>
+                        <Td align="right" className="tabular font-semibold">
+                          {result.data.comparison ? <>−{pct(result.data.comparison.baseline.meanWaitMin, result.data.comparison.candidate.meanWaitMin)}</> : '—'}
+                          {result.data.comparison && <span className="block text-[11px] font-normal text-slate-500">{plural(result.data.selection.inputs.length, 'entrant')} modeled</span>}
+                        </Td>
+                      </>
+                    )}
+                  </tr>
+                ))}
+              </tbody>
+            </Table>
+          )
+        }
+      </EngineGate>
+      {days.status === 'ok' && days.data.missingArrivalCaseKeys.length > 0 && (
+        <p className="mt-2 text-[11.5px] text-slate-500">{plural(days.data.missingArrivalCaseKeys.length, 'case')} without a queue arrival are not assigned to a day.</p>
+      )}
+      <p className="mt-2 text-[11.5px] leading-relaxed text-slate-500">
+        Observed wait is measured in the log (queue join → first verification start, including walking time). The gate columns are the pooled first-come-first-served model, so observed and modeled values are not directly equal. Extra gates assume one extra qualified worker each.
+      </p>
+    </Card>
   );
 }
 
@@ -379,7 +472,7 @@ function DayPicker() {
   const current = days.find(([d]) => dateFrom === `${d}T00:00` && dateTo === `${d}T23:59:59`)?.[0] ?? (!dateFrom && !dateTo ? 'all' : 'custom');
   const set = (d: string) => dispatch({ type: 'SET_VIEW', view: d === 'all' ? { dateFrom: '', dateTo: '' } : { dateFrom: `${d}T00:00`, dateTo: `${d}T23:59:59` } });
   return (
-    <Field label="Analysis day" hint="Queues are modeled per day; the night between days is not a queue. Uses the case-start filter in the top bar.">
+    <Field label="Analysis day" hint="Queues are modeled per day; the night between days is not a queue. This sets the case filter in the top bar, so Analysis and Monitor show the same day. To see all days side by side without changing the filter, use “Compare festival days”.">
       <div className="flex flex-wrap gap-1">
         {days.map(([d, n]) => (
           <button key={d} type="button" aria-pressed={current === d} onClick={() => set(d)} className={cx('rounded-lg border px-2.5 py-1 text-[12.5px]', current === d ? 'border-brand-500 bg-brand-50 font-semibold text-brand-800' : 'border-slate-200 text-slate-600 hover:border-slate-300')}>

@@ -16,6 +16,7 @@ import type {
   CaseDuration,
   DFG,
   Finding,
+  FindingAnalysis,
   ImportOptions,
   KPIContext,
   Metric,
@@ -62,6 +63,8 @@ export interface Analysis {
   xesImport: EngineResult<XesImportResult> | null;
   /** Builds the KPI context the provider uses, for another process of the same dataset (Festival overview). */
   kpiContextFor: (processKey: string, traces: readonly Trace[]) => KPIContext;
+  /** Festival rework vocabulary passed to getFindings (explicit recheck and repeated activities); undefined for generic logs. */
+  rework: FindingAnalysis['rework'];
 }
 
 /**
@@ -272,8 +275,9 @@ export function AnalysisProvider({ children }: { children: ReactNode }) {
       activityEvidence,
       xesImport,
       kpiContextFor,
+      rework,
     }),
-    [provider, api, validation, traces, processKeys, processTraces, selectedTraces, scope, discovery, kpis, findings, evaluations, traceByKey, allTraces, activityEvidence, xesImport, kpiContextFor],
+    [provider, api, validation, traces, processKeys, processTraces, selectedTraces, scope, discovery, kpis, findings, evaluations, traceByKey, allTraces, activityEvidence, xesImport, kpiContextFor, rework],
   );
 
   return <AnalysisContext.Provider value={value}>{children}</AnalysisContext.Provider>;

@@ -8,7 +8,8 @@ import { useStore, useWorkspace } from '../../state/store';
 import { fmtInstant, fmtNumber, fmtShare, fmtValue, plural } from '../../lib/format';
 import { kpiName } from '../../lib/kpiCatalog';
 import { Icon } from '../../components/icons';
-import { Badge, Button, EngineGate, InfoTip, Meter, Metric, SectionLabel, Select, Unavailable, cx } from '../../components/ui';
+import { Badge, Button, EngineGate, InfoTip, Meter, Metric, SectionLabel, Segmented, Select, Unavailable, cx } from '../../components/ui';
+import { REWORK_LABEL, festivalReworkKpiId, type ReworkView } from './summary';
 import { CaseList, findingRule } from './inspector';
 import { edgesHighlight, type Highlight } from './graphs';
 
@@ -58,21 +59,64 @@ export function VariantList({ variants, selected, onSelect }: { variants: Varian
 
 /* ------------------------------ Rework ------------------------------ */
 
-export function ReworkPanel({ dfg, onPick, onSelectActivity }: { dfg: DFG | null; onPick: (k: string) => void; onSelectActivity: (a: string) => void }) {
-  const { activityEvidence, findings, kpis } = useAnalysis();
+export function ReworkPanel({
+  dfg,
+  view,
+  onView,
+  onPick,
+  onSelectActivity,
+}: {
+  dfg: DFG | null;
+  view: ReworkView;
+  onView: (v: ReworkView) => void;
+  onPick: (k: string) => void;
+  onSelectActivity: (a: string) => void;
+}) {
+  const { activityEvidence, findings, kpis, rework } = useAnalysis();
   const { state } = useStore();
   const loops = dfg?.edges.filter((e) => e.from === e.to) ?? [];
-  const festivalKpiId = state.dataset?.festival ? ({ stage: 'stage_recheck_rate', equipment: 'equipment_inspection_rework_rate' } as Record<string, string>)[state.view.processKey ?? ''] : undefined;
+  const festivalKpiId = festivalReworkKpiId(!!state.dataset?.festival, state.view.processKey ?? '');
   const festivalKpi = festivalKpiId && kpis?.status === 'ok' ? kpis.data.find((m) => m.id === festivalKpiId) : undefined;
-  const festivalBlock = festivalKpi && festivalKpi.value !== null && (
-    <div className="space-y-2 rounded-lg border border-amber-200 bg-amber-50/50 px-3 py-2.5">
+  const hasFestival = !!festivalKpi && festivalKpi.value !== null;
+  const ruleActivities = rework ? [...rework.explicitActivities, ...rework.repeatedActivities] : [];
+  const switcher = hasFestival && activityEvidence?.status === 'ok' && (
+    <div className="space-y-2">
+      <Segmented<ReworkView>
+        size="sm"
+        ariaLabel="Rework measure"
+        value={view}
+        onChange={onView}
+        options={[
+          { id: 'festival', label: 'Festival rule', title: festivalKpi ? kpiName(festivalKpi.id) : 'Festival rule' },
+          { id: 'generic', label: 'Same-step repeat', title: REWORK_LABEL.generic },
+        ]}
+      />
+      <p className="rounded-md bg-slate-50 px-2.5 py-2 text-[11.5px] leading-relaxed text-slate-600">
+        <b className="text-slate-800">Why two numbers?</b> The Festival rule counts a case when it records{' '}
+        {rework?.explicitActivities.length ? <span>a separate recheck step ({rework.explicitActivities.join(', ')})</span> : <span>a recheck step</span>}
+        {rework?.repeatedActivities.length ? <span> or repeats {rework.repeatedActivities.join(', ')}</span> : null}
+        <span>. The generic rate only counts the exact same activity name recorded twice in one case, so a separately named recheck step does not count there.</span>
+      </p>
+    </div>
+  );
+  const festivalBlock = hasFestival && festivalKpi && (
+    <div className={cx('space-y-2 rounded-lg border px-3 py-2.5', view === 'festival' ? 'border-amber-300 bg-amber-50/60' : 'border-slate-200 bg-white')}>
       <div className="flex items-baseline justify-between gap-2">
-        <span className="text-[12px] font-semibold uppercase tracking-[0.05em] text-amber-800">Festival rework rule</span>
+        <span className="text-[12px] font-semibold uppercase tracking-[0.05em] text-amber-800">{kpiName(festivalKpi.id)} · Festival rule</span>
         <span className="text-lg font-semibold text-slate-900 tabular">{fmtValue(festivalKpi.value, festivalKpi.unit)}</span>
       </div>
-      <div className="text-[13px] font-medium text-slate-800">{kpiName(festivalKpi.id)} · {festivalKpi.caseKeys.length} of {festivalKpi.n} cases</div>
+      <div className="text-[13px] font-medium text-slate-800">{festivalKpi.caseKeys.length} of {festivalKpi.n} cases</div>
       <p className="text-[11.5px] leading-snug text-slate-600">{festivalKpi.definition}</p>
-      <CaseList caseKeys={festivalKpi.caseKeys} onPick={onPick} limit={6} label="Cases under this rule" />
+      {ruleActivities.length > 0 && (
+        <div className="flex flex-wrap gap-1">
+          {ruleActivities.filter((a) => dfg?.nodes.some((n) => n.activity === a)).map((a) => (
+            <button key={a} type="button" onClick={() => onSelectActivity(a)} className="rounded-md border border-amber-300 bg-white px-1.5 py-0.5 text-[11.5px] text-amber-900 hover:bg-amber-50">
+              {a}
+            </button>
+          ))}
+        </div>
+      )}
+      {view === 'festival' && <CaseList caseKeys={festivalKpi.caseKeys} onPick={onPick} limit={6} label="Cases under this rule" />}
     </div>
   );
   const reworkFinding = findings?.status === 'ok' ? findings.data.find((f) => findingRule(f) === 'rework') : undefined;
@@ -81,15 +125,16 @@ export function ReworkPanel({ dfg, onPick, onSelectActivity }: { dfg: DFG | null
     const rows = ae.activities.filter((x) => x.extraOccurrenceCount > 0).sort((a, b) => b.extraOccurrenceCount - a.extraOccurrenceCount);
     return (
       <div className="space-y-4">
+        {switcher}
         {festivalBlock}
-        {festivalBlock && <SectionLabel>Same activity recorded more than once (generic rule)</SectionLabel>}
-        <div className="grid grid-cols-3 gap-3 rounded-lg bg-slate-50 px-3 py-2.5">
+        <SectionLabel>{REWORK_LABEL.generic}</SectionLabel>
+        <div className={cx('grid grid-cols-3 gap-3 rounded-lg px-3 py-2.5', hasFestival && view === 'generic' ? 'bg-amber-50/60 ring-1 ring-amber-300' : 'bg-slate-50')}>
           <Metric label="Cases repeating a step" value={ae.repeatRatePct === null ? 'N/A' : `${fmtNumber(ae.repeatRatePct, 1)}%`} sub={`${ae.repeatedCaseKeys.length} of ${ae.discoveredCases}`} />
-          <Metric label="Extra repeats" value={ae.extraOccurrenceCount} />
+          <Metric label="Extra repeats" value={ae.extraOccurrenceCount} sub="occurrences beyond the first" />
           <Metric label="Activities" value={rows.length} sub="with repeats" />
         </div>
         <p className="text-[11.5px] leading-relaxed text-slate-500">
-          A repeat is the same activity recorded more than once in a case (adjacent or not). Each extra occurrence counts once. Repeats are not automatically errors.
+          A repeat is the same activity recorded more than once in a case (adjacent or not). “Total” counts every occurrence; “extra” counts only the occurrences after the first. Repeats are not automatically errors.
         </p>
         {rows.length ? (
           <div>
@@ -102,7 +147,7 @@ export function ReworkPanel({ dfg, onPick, onSelectActivity }: { dfg: DFG | null
                       <span className="font-medium text-slate-800">{x.activity}</span>
                       <Badge tone="amber">+{x.extraOccurrenceCount}</Badge>
                     </div>
-                    <div className="text-[11px] text-slate-500 tabular">{plural(x.repeatedCaseKeys.length, 'case')} · {x.occurrenceCount} occurrences in total</div>
+                    <div className="text-[11px] text-slate-500 tabular">{plural(x.repeatedCaseKeys.length, 'case')} · {x.occurrenceCount} total · {x.extraOccurrenceCount} extra</div>
                   </button>
                 </li>
               ))}
@@ -111,7 +156,7 @@ export function ReworkPanel({ dfg, onPick, onSelectActivity }: { dfg: DFG | null
         ) : (
           <p className="text-[13px] text-slate-500">No activity is repeated within a case in this scope.</p>
         )}
-        <CaseList caseKeys={ae.repeatedCaseKeys} onPick={onPick} label="Cases with a repeated step" />
+        {(!hasFestival || view === 'generic') && <CaseList caseKeys={ae.repeatedCaseKeys} onPick={onPick} label="Cases with a repeated step" />}
       </div>
     );
   }

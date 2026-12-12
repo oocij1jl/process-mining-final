@@ -41,8 +41,18 @@ export function kpiQuestion(id: string): string | undefined {
  * keys → readable labels, metric IDs → plain names, long decimals → at most two
  * decimals. The stored and exported text keeps the engine's exact wording.
  */
+/** Engine wording → plain words used across the interface (display only). */
+const PHRASES: [RegExp, string][] = [
+  [/\bmean inter-event gap\b/g, 'average time between steps'],
+  [/\binter-event gap\b/g, 'time between steps'],
+  [/\bmatched wait gap\b/g, 'wait before the next start'],
+  [/\bmatched gap\b/g, 'wait before the next start'],
+  [/\bdiscovered instances\b/g, 'recorded steps'],
+];
+
 export function displayEngineText(text: string): string {
   let out = displayResourceKeys(text);
+  for (const [re, plain] of PHRASES) out = out.replace(re, plain);
   for (const id of Object.keys(NAMES)) {
     if (out.includes(id)) out = out.replace(new RegExp(`\\b${id}\\b`, 'g'), NAMES[id]!.name);
   }

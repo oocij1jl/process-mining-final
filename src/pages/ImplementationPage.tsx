@@ -258,10 +258,10 @@ function CandidateEditor({ row, candidate, navigate }: { row: Row; candidate?: A
     dispatch({ type: 'TOAST', tone: 'success', message: 'Rollout plan created below.' });
     setTimeout(() => document.getElementById('pp-plans')?.scrollIntoView({ behavior: 'smooth' }), 50);
   };
-  const rate = (key: keyof AutomationAssessment, max: number, min = 0) => (
-    <div className="flex gap-0.5" role="radiogroup">
+  const rate = (key: keyof AutomationAssessment, max: number, min = 0, label = '') => (
+    <div className="flex gap-0.5" role="radiogroup" aria-label={label}>
       {Array.from({ length: max - min + 1 }, (_, i) => i + min).map((v) => (
-        <button key={v} type="button" role="radio" aria-checked={a[key] === v} onClick={() => setA({ ...a, [key]: a[key] === v ? null : v })} className={cx('h-7 w-7 rounded-md border text-xs font-medium tabular', a[key] === v ? 'border-brand-600 bg-brand-600 text-white' : 'border-slate-200 text-slate-600 hover:border-slate-300')}>
+        <button key={v} type="button" role="radio" aria-checked={a[key] === v} aria-label={`${label}: ${v} of ${max}`} onClick={() => setA({ ...a, [key]: a[key] === v ? null : v })} className={cx('h-7 w-7 rounded-md border text-xs font-medium tabular', a[key] === v ? 'border-brand-600 bg-brand-600 text-white' : 'border-slate-200 text-slate-600 hover:border-slate-300')}>
           {v}
         </button>
       ))}
@@ -287,17 +287,17 @@ function CandidateEditor({ row, candidate, navigate }: { row: Row; candidate?: A
 
         <section className="space-y-2">
           <SectionLabel right={<InfoTip>Your judgment, 0 (not at all) to 5 (fully). Leave unrated if unsure — nothing is filled in for you.</InfoTip>}>Your assessment</SectionLabel>
-          <Rating label="Rule-based (clear rules, few exceptions)">{rate('ruleBased', 5)}</Rating>
-          <Rating label="Digital readiness (inputs already digital)">{rate('digitalReadiness', 5)}</Rating>
-          <Rating label="Low need for human judgment">{rate('lowNeedForHumanJudgment', 5)}</Rating>
+          <Rating label="Rule-based (clear rules, few exceptions)">{rate('ruleBased', 5, 0, 'Rule-based')}</Rating>
+          <Rating label="Digital readiness (inputs already digital)">{rate('digitalReadiness', 5, 0, 'Digital readiness')}</Rating>
+          <Rating label="Low need for human judgment">{rate('lowNeedForHumanJudgment', 5, 0, 'Low need for human judgment')}</Rating>
           <Rating label="Safety / compliance risk">
             <Segmented size="sm" value={a.safetyRisk ?? 'none'} onChange={(v) => setA({ ...a, safetyRisk: v === 'none' ? null : v })} options={[{ id: 'none', label: '—' }, { id: 'low', label: 'Low' }, { id: 'medium', label: 'Medium' }, { id: 'high', label: 'High' }]} />
           </Rating>
-          <Rating label="Implementation difficulty (1–5)">{rate('implementationDifficulty', 5, 1)}</Rating>
+          <Rating label="Implementation difficulty (1–5)">{rate('implementationDifficulty', 5, 1, 'Implementation difficulty')}</Rating>
           <Rating label="Expected impact (1–5)">
-            <div className="flex gap-0.5">
+            <div className="flex gap-0.5" role="group" aria-label="Expected impact">
               {[1, 2, 3, 4, 5].map((v) => (
-                <button key={v} type="button" aria-pressed={impact === v} onClick={() => setImpact(impact === v ? null : v)} className={cx('h-7 w-7 rounded-md border text-xs font-medium', impact === v ? 'border-brand-600 bg-brand-600 text-white' : 'border-slate-200 text-slate-600 hover:border-slate-300')}>{v}</button>
+                <button key={v} type="button" aria-pressed={impact === v} aria-label={`Expected impact: ${v} of 5`} onClick={() => setImpact(impact === v ? null : v)} className={cx('h-7 w-7 rounded-md border text-xs font-medium', impact === v ? 'border-brand-600 bg-brand-600 text-white' : 'border-slate-200 text-slate-600 hover:border-slate-300')}>{v}</button>
               ))}
             </div>
           </Rating>

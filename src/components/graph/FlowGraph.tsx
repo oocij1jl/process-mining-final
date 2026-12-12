@@ -89,7 +89,7 @@ type Pt = { x: number; y: number };
 
 const SIZE: Record<GraphNodeKind, { w: number; h: number }> = {
   activity: { w: 196, h: 54 },
-  resource: { w: 232, h: 54 },
+  resource: { w: 248, h: 64 },
   start: { w: 64, h: 36 },
   end: { w: 64, h: 36 },
 };
@@ -140,8 +140,8 @@ function PPNode({ data }: NodeProps<Node<NodeData>>) {
   return (
     <div
       className={cx(
-        'relative flex h-[54px] flex-col justify-center rounded-lg border bg-white px-3 shadow-sm transition-opacity',
-        spec.kind === 'resource' ? 'w-[232px]' : 'w-[196px]',
+        'relative flex flex-col justify-center rounded-lg border bg-white px-3 shadow-sm transition-opacity',
+        spec.kind === 'resource' ? 'h-[64px] w-[248px]' : 'h-[54px] w-[196px]',
         spec.isolated ? 'border-dashed border-slate-300' : spec.highlight ? 'border-brand-400' : 'border-slate-300',
         selected && 'ring-2 ring-brand-500 ring-offset-1',
         spec.dim && 'opacity-35',
@@ -149,7 +149,7 @@ function PPNode({ data }: NodeProps<Node<NodeData>>) {
       style={{ borderLeftWidth: 4, borderLeftColor: spec.accent ?? (spec.kind === 'resource' ? '#0ea5e9' : '#6366f1') }}
       title={spec.label}
     >
-      <div className="truncate text-[13.5px] font-semibold leading-tight text-slate-800">{spec.label}</div>
+      <div className={cx('font-semibold leading-tight text-slate-800', spec.kind === 'resource' ? 'line-clamp-2 break-words text-[12.5px]' : 'truncate text-[13.5px]')}>{spec.label}</div>
       <div className="mt-1 flex items-center gap-2 text-[11.5px] text-slate-500 tabular">
         {spec.primary && <span className="rounded bg-slate-100 px-1.5 font-semibold text-slate-700">{spec.primary}</span>}
         {spec.secondary && <span className="truncate">{spec.secondary}</span>}
