@@ -27,6 +27,7 @@ export function getAudienceDays(traces: readonly Trace[], timeZone: string): Aud
     lastHour: number;
     attempts: CaseKey[];
     completions: CaseKey[];
+    rejections: CaseKey[];
     completionHours: Map<number, CaseKey[]>;
   }>();
   const missingArrivalCaseKeys: CaseKey[] = [];
@@ -39,7 +40,7 @@ export function getAudienceDays(traces: readonly Trace[], timeZone: string): Aud
       const { date, hour } = local(ms);
       let day = days.get(date);
       if (!day) {
-        day = { firstMs: ms, lastMs: ms, firstHour: hour, lastHour: hour, attempts: [], completions: [], completionHours: new Map() };
+        day = { firstMs: ms, lastMs: ms, firstHour: hour, lastHour: hour, attempts: [], completions: [], rejections: [], completionHours: new Map() };
         days.set(date, day);
       }
       day.firstMs = Math.min(day.firstMs, ms);
@@ -47,6 +48,7 @@ export function getAudienceDays(traces: readonly Trace[], timeZone: string): Aud
       day.firstHour = Math.min(day.firstHour, hour);
       day.lastHour = Math.max(day.lastHour, hour);
       if (arrival === event) day.attempts.push(trace.caseKey);
+      if (outcome?.type === 'rejected' && outcome.event === event) day.rejections.push(trace.caseKey);
       if (outcome?.type === 'completed' && outcome.event === event) {
         day.completions.push(trace.caseKey);
         const cases = day.completionHours.get(hour) ?? [];
@@ -68,6 +70,7 @@ export function getAudienceDays(traces: readonly Trace[], timeZone: string): Aud
         date, observationWindow: { startMs: day.firstMs, endMs: day.lastMs + 1 },
         attemptCount: day.attempts.length, attemptCaseKeys: day.attempts,
         completedCount: day.completions.length, completedCaseKeys: day.completions,
+        rejectedCount: day.rejections.length, rejectedCaseKeys: day.rejections,
         completionHours, peakHourlyCompletedCount: Math.max(...completionHours.map(({ count }) => count)),
       };
     }),

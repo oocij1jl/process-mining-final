@@ -1,4 +1,10 @@
 export { importXes } from './xes';
+export { getPerformanceInterpretation } from './performance-interpretation';
+export { selectCaseScope, getCaseAttributeCatalog } from './case-filters';
+export { getScheduleComparison } from './schedule';
+export { getFestivalPerformanceReadiness } from './performance-readiness';
+export { planToBeDraft } from './tobe-planner';
+export { getDesignEvaluationStaleReasons, validateV04EvidenceSnapshot } from './lifecycle-validation';
 export { validateAndNormalize } from './ingestion';
 export { getBpmnComparison } from './bpmn-comparison';
 export { scoreAutomation, estimateBenefit } from './automation';

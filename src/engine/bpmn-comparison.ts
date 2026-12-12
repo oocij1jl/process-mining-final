@@ -131,10 +131,21 @@ export function getBpmnComparison(
     return { activity, taskId, exactTaskIds: [...exactTaskIds], status, occurrenceCount: count, caseKeys };
   });
   const mappedTaskIds = new Set(mapped.values());
+  const adjacency = compareAdjacency(nodes, dfg.edges, mapped);
+  const allowedTaskRelations = adjacency.status === 'supported' ? [...nodes].filter(([, n]) => n.kind === 'task').flatMap(([id, n]) =>
+    [...walk(nodes, n.outgoing, 'outgoing', true)].map(toTaskId => ({ fromTaskId: id, toTaskId })))
+    .sort((a, b) => a.fromTaskId < b.fromTaskId ? -1 : a.fromTaskId > b.fromTaskId ? 1 : a.toTaskId < b.toTaskId ? -1 : a.toTaskId > b.toTaskId ? 1 : 0) : undefined;
   return {
     mapping, mappedOccurrenceCount, discoveredOccurrenceCount,
     mappedActivityCount: mapped.size, discoveredActivityCount: activities.size,
     referenceOnlyTaskIds: reference.nodes.filter(node => node.kind === 'task' && !mappedTaskIds.has(node.id)).map(node => node.id),
-    adjacency: compareAdjacency(nodes, dfg.edges, mapped),
+    adjacency, ...(allowedTaskRelations ? { allowedTaskRelations } : {}),
+    observedTransitions: dfg.edges.map(edge => {
+      const fromTaskId = mapped.get(edge.from) ?? null, toTaskId = mapped.get(edge.to) ?? null;
+      const status = adjacency.status === 'unsupported' ? 'unsupported' as const : !fromTaskId || !toTaskId ? 'skipped' as const
+        : adjacency.deviations.some(e => e.from === edge.from && e.to === edge.to) ? 'not_allowed' as const : 'allowed' as const;
+      const reason = status === 'unsupported' ? adjacency.reason : status !== 'skipped' ? null : !fromTaskId && !toTaskId ? 'unmapped_both' as const : !fromTaskId ? 'unmapped_source' as const : 'unmapped_destination' as const;
+      return { ...edge, fromTaskId, toTaskId, status, reason };
+    }),
   };
 }

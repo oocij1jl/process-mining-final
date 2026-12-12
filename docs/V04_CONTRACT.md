@@ -386,3 +386,21 @@ Findings CSV에 기존 열 뒤 `rule,definition,evidence_kind,target_direction,t
 기존99개 엔진 추가 대조 및23개 Python 데이터 검증은 Phase0 증거로 유지한다. 이번에는 런타임/데이터 변화가 없으므로 재실행하지 않았다. 신규 API runtime·UI 통합·공개 URL은 이번 단계 미구현/미실행이다.
 
 **여기서 작업을 일시 중단한다.** 학생이 이 Checkpoint를 commit하고 Claude worktree에 병합한 후 재개를 지시하면 §14의 P0→P1 순서로 진행한다. `reports/evidence/v04-engine-final.md`는 전체 구현 후 작성할 산출물이며 이번 Checkpoint를 최종 완료로 기록하지 않는다.
+
+## 16. 승인 후 runtime 구현 및 additive handoff (2026-12-12)
+
+학생이 Checkpoint를 `2a438c7`로 커밋·Claude worktree 병합하고 재개를 지시했다. 위 Checkpoint의 “미구현/정지”는 당시 기록이며, 현재 §2.2의 **6개 API 모두 실제 `engine/index.ts` runtime export**다. 실제 결과·검증은 [최종 엔진 보고서](../reports/evidence/v04-engine-final.md)를 따른다.
+
+### 통계 선택 보강 — Claude 필수 반영
+
+`PerformanceStatistic='mean'|'median'|'max'|'p95'`, `getPerformanceInterpretation(traces,{scope,domain,statistic?})`는 mean을 기본으로 한다. 반환의 additive `statistic`, `rankingsByStatistic`, `heatmapScale`을 사용한다. 기존 `rankings`는 **선택된 statistic의 순위**다. Summary는 ranking ID, Map/Inspector는 해당 measurement의 `statistics.meanMin/medianMin/maxMin/p95Min`과 **동일 전체 scope의 `heatmapScale[metricType]`**를 사용한다. UI 표시 필터로 재정렬/재스케일하지 않는다.
+
+해석 결과를 `getFindings`에 전달하면 `Finding.performanceStatistic/performanceMeasurementId`가 채워지고 value/text/definition도 선택 statistic을 사용한다. 통계 종류가 Finding ID의 추가 요소에 들어가 과거 mean Finding과 구분된다. 해석 결과 미전달 legacy 호출은 원래 mean 정책/ID를 유지한다. Dashboard에서 mean Finding을 표시한다면 “mean”을 명시하고 다른 통계 화면의 Finding으로 재라벨하지 않는다. engine은 scope·원본 관측·통계의 불일치/변조 해석을 거부한다.
+
+원래 `getPerformance(traces)`의 정확한 DTO 호환을 위해 `GapSummary.statistics`는 **`getPerformance(traces,{includeStatistics:true})`에서 제공**한다. 새 해석 API의 raw에는 항상 해당 옵션이 적용된다. 기존 154개 테스트/호출은 변경 없이 보존된다. 이 옵션은 `typeof engine` 기반 core adapter에 additive로 추론되며 UI는 새 해석 API를 우선 소비한다.
+
+### 추가 검증 helper — 새 시뮬레이터 아님
+
+`V04ValidationApi`의 `getDesignEvaluationStaleReasons(snapshot,current)`와 `validateV04EvidenceSnapshot(snapshot)`도 실제 export다. Claude가 provider 경유로 사용하려면 `EngineApi`에 `Partial<V04ValidationApi>`를 추가하고 두 이름을 optional capability 목록에 넣는다. 전자는 scope/provider/design/BPMN/parameters/input/engine revision의 변경 사유를 반환한다. 후자는 **이미 타입이 확인된 계산 snapshot의 내부 일관성 검증**이며 임의 외부 JSON의 완전한 schema parser가 아니다. preview acceptance의 전체 필수 검증·원본/설계 identity·승인 operation·result hash도 확인한다.
+
+SHA-256 계산·snapshot 생성/저장·XML preview의 실제 검증과 승인·UI stale 차단은 기존 소유권대로 Claude가 수행한다. 엔진 helper는 fingerprint를 새로 추정하거나 저장된 결과를 수정하지 않는다. 기존 queue/ROI 함수로 계산한 결과를 binding과 함께 저장한다. 최종 화면·XML roundtrip·다운로드는 병합 후 인수시험 대상이다.

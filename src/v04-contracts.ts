@@ -1,6 +1,6 @@
 /**
- * v0.4 contract checkpoint. Types only: new V04EngineApi operations are NOT
- * runtime exports until implemented and tested. See docs/V04_CONTRACT.md.
+ * v0.4 shared runtime contracts. See docs/V04_CONTRACT.md for implementation
+ * status, optional provider capabilities and the Claude integration boundary.
  * This boundary never imports React, UI state, DOM, or a BPMN XML library.
  */
 import type {
@@ -18,6 +18,7 @@ import type {
 export type AnalysisProvider = 'engine' | 'ui_fixture';
 export type SupportLevel = 'sufficient' | 'low' | 'unavailable';
 export type PerformanceDomain = { kind: 'generic' } | { kind: 'festival_stage' };
+export type PerformanceStatistic = 'mean' | 'median' | 'max' | 'p95';
 
 /** Durations in decimal minutes; n=0 => four null statistics and distinctCases=0. */
 export interface DurationStatistics {
@@ -63,6 +64,11 @@ export interface PerformanceInterpretation {
   measurements: PerformanceMeasurement[];
   /** Each ranking is independent; never mix intervals, start gaps and service. */
   rankings: Record<GapSummary['metricType'], string[]>;
+  /** v0.4 runtime additive: rankings refers to this selection, default mean. */
+  statistic?: PerformanceStatistic;
+  rankingsByStatistic?: Record<PerformanceStatistic, Record<GapSummary['metricType'], string[]>>;
+  /** Entire scope, eligible measurements only; never rescale for a display filter. */
+  heatmapScale?: Record<GapSummary['metricType'], { minMin: number | null; maxMin: number | null }>;
 }
 
 export interface CaseMeasurement {
@@ -423,10 +429,10 @@ export interface V04EvidenceSnapshot {
   patterns: EvidenceSection<PatternAnalysis>;
 }
 
-/** Planned pure functions only. Do not add runtime stubs to advertise capabilities. */
+/** Implemented pure functions exported by src/engine/index.ts. */
 export interface V04EngineApi {
   getPerformanceInterpretation(
-    traces: readonly Trace[], options: { scope: AnalysisScope; domain: PerformanceDomain },
+    traces: readonly Trace[], options: { scope: AnalysisScope; domain: PerformanceDomain; statistic?: PerformanceStatistic },
   ): PerformanceInterpretation;
   selectCaseScope(traces: readonly Trace[], filter: WholeCaseFilter): CaseScopeSelection;
   getCaseAttributeCatalog(traces: readonly Trace[]): CaseAttributeCatalog;
@@ -444,3 +450,11 @@ export type AdvanceReplayCursor = (
 
 /** Shared UI rendering contract; presentation must not mutate the DFG. */
 export type SelectActivityDisplay = (dfg: DFG, filter: ActivityDisplayFilter) => ActivityDisplaySelection;
+
+/** Additional pure validators; snapshot creation, SHA-256 and XML preview stay with UI state. */
+export interface V04ValidationApi {
+  getDesignEvaluationStaleReasons(snapshot: DesignEvaluationSnapshot, current: {
+    binding: DesignEvaluationBinding; inputFingerprint: string | null; parameterFingerprint: string; engineVersion: string;
+  }): EvaluationStaleReason[];
+  validateV04EvidenceSnapshot(snapshot: V04EvidenceSnapshot): { valid: boolean; issues: string[] };
+}
