@@ -1,8 +1,9 @@
 import type { GapSummary, PerformanceAnalysis, Trace } from '../contracts';
 import type { TransitionPerformanceCoverage } from '../v03-contracts';
 import { assertProcessScope, matchLifecycle, MINUTE_MS } from './traces';
+import { durationStatistics } from './statistics';
 
-export function getPerformance(traces: readonly Trace[]): PerformanceAnalysis {
+export function getPerformance(traces: readonly Trace[], options?: { includeStatistics?: boolean }): PerformanceAnalysis {
   assertProcessScope(traces);
   const summaries = new Map<string, {
     metricType: GapSummary['metricType'];
@@ -11,6 +12,7 @@ export function getPerformance(traces: readonly Trace[]): PerformanceAnalysis {
     totalMs: number;
     n: number;
     cases: Set<string>;
+    values: number[];
   }>();
   const coverage = new Map<string, TransitionPerformanceCoverage>();
   let matchedPairs = 0;
@@ -22,11 +24,12 @@ export function getPerformance(traces: readonly Trace[]): PerformanceAnalysis {
   ) {
     const key = JSON.stringify([metricType, from, to]);
     const summary = summaries.get(key) ?? {
-      metricType, from, ...(to === undefined ? {} : { to }), totalMs: 0, n: 0, cases: new Set<string>(),
+      metricType, from, ...(to === undefined ? {} : { to }), totalMs: 0, n: 0, cases: new Set<string>(), values: [],
     };
     summary.totalMs += ms;
     summary.n++;
     summary.cases.add(caseKey);
+    if (options?.includeStatistics) summary.values.push(ms);
     summaries.set(key, summary);
   }
 
@@ -63,8 +66,9 @@ export function getPerformance(traces: readonly Trace[]): PerformanceAnalysis {
   }
 
   return {
-    gaps: Array.from(summaries.values(), ({ totalMs, cases, ...summary }) => ({
+    gaps: Array.from(summaries.values(), ({ totalMs, cases, values, ...summary }) => ({
       ...summary, meanMin: totalMs / summary.n / MINUTE_MS, caseKeys: [...cases],
+      ...(options?.includeStatistics ? { statistics: durationStatistics(values, cases.size) } : {}),
     })),
     overlaps,
     matchedPairs,

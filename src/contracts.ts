@@ -1,5 +1,5 @@
 import type { CaseThroughputOptions, HandoffActivityPair, RoleHandoffAnalysis, TransitionPerformanceCoverage } from './v03-contracts';
-import type { DurationStatistics, MetricEvidence, PerformanceInterpretation } from './v04-contracts';
+import type { DurationStatistics, MetricEvidence, PerformanceInterpretation, PerformanceStatistic } from './v04-contracts';
 
 export type ProcessKey = string;
 export type CaseKey = string;
@@ -257,6 +257,9 @@ export interface Finding {
   evidenceKind?: 'problem_cases' | 'metric_contributors' | 'unavailable';
   /** Present on findings generated for a configured target. Values retain calculation precision. */
   target?: Pick<Target, 'direction' | 'unit' | 'value'>;
+  /** Present only for findings using the v0.4 explicitly selected statistic. */
+  performanceStatistic?: PerformanceStatistic;
+  performanceMeasurementId?: string;
 }
 
 export interface Target {

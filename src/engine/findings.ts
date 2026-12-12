@@ -4,6 +4,9 @@ import { evaluateTargets } from './kpis';
 import { caseMetric, repeatedActivityMetric, targetEvidence } from './metrics';
 import { resourceKeyForTrace } from './resource-identity';
 import { assertProcessScope, hasRework } from './traces';
+import { getPerformanceInterpretation } from './performance-interpretation';
+import { statisticFields } from './statistics';
+import { canonicalJson } from './v04-validation';
 
 const performanceMarkers = new Set(['Performance Start', 'Performance End']);
 
@@ -11,12 +14,23 @@ export function getFindings(analysis: FindingAnalysis, targets: readonly Target[
   const { scope, traces, performance, resources, rework, metrics } = analysis;
   assertProcessScope(traces, scope.processKey);
   const byId = new Map(metrics.map(metric => [metric.id, metric]));
+  const interpretation = analysis.performanceInterpretation;
+  if (interpretation) {
+    const expected = getPerformanceInterpretation(traces, { scope, domain: interpretation.domain, statistic: interpretation.statistic });
+    const withoutStatistics = (value: typeof performance) => ({ ...value, gaps: value.gaps.map(({ statistics: _stats, ...gap }) => gap) });
+    if (canonicalJson(expected) !== canonicalJson(interpretation) ||
+        canonicalJson(withoutStatistics(performance)) !== canonicalJson(withoutStatistics(expected.raw))) {
+      throw new RangeError('Performance interpretation must match the current scope, observations and statistic.');
+    }
+  }
   // These Stage KPIs are only emitted by the engine with Festival rules enabled.
-  const festivalStage = scope.processKey === 'stage' && (byId.has('stage_on_time_rate') || byId.has('stage_recheck_rate'));
+  const festivalStage = interpretation ? interpretation.domain.kind === 'festival_stage'
+    : scope.processKey === 'stage' && (byId.has('stage_on_time_rate') || byId.has('stage_recheck_rate'));
   const findings: Finding[] = [];
   function record(rule: FindingRule, evidence: Omit<Finding, 'id' | 'scope' | 'rule' | 'definition'> & { definition: string }) {
     const edge = evidence.edge ? [evidence.edge.from, evidence.edge.to] : null;
-    const id = JSON.stringify([scope.datasetId, scope.processKey, scope.analysisFilterFingerprint, rule, evidence.metricId, edge]);
+    const id = JSON.stringify([scope.datasetId, scope.processKey, scope.analysisFilterFingerprint, rule, evidence.metricId, edge,
+      ...(evidence.performanceStatistic ? [evidence.performanceStatistic] : [])]);
     findings.push({ id, scope, rule, ...evidence });
   }
 
@@ -45,6 +59,22 @@ export function getFindings(analysis: FindingAnalysis, targets: readonly Target[
   }
 
   for (const metricType of ['inter_event', 'matched_gap'] as const) {
+    if (interpretation) {
+      const measurement = interpretation.measurements.find(m => m.id === interpretation.rankings[metricType][0]);
+      if (!measurement || measurement.to === null) continue;
+      const statistic = interpretation.statistic ?? 'mean';
+      const value = measurement.statistics[statisticFields[statistic]];
+      if (value === null) continue;
+      record('slow_transition', {
+        metricId: metricType, value, unit: 'min', n: measurement.statistics.n, caseKeys: measurement.caseKeys,
+        edge: { from: measurement.from, to: measurement.to }, definition: `${statistic} of ${measurement.definition}`,
+        performanceStatistic: statistic, performanceMeasurementId: measurement.id,
+        ...(measurement.support === 'low' ? { support: 'low' as const } : {}),
+        text: `${measurement.from} → ${measurement.to} is the leading ${statistic} ${measurement.meaning} review candidate in the selected scope.`,
+        proposal: 'Review recorded intervals and case context; this is not a confirmed bottleneck or cause.',
+      });
+      continue;
+    }
     const gap = performance.gaps.filter(gap => gap.metricType === metricType && gap.to !== undefined && gap.n > 0 &&
       (!festivalStage || (!performanceMarkers.has(gap.from) && !performanceMarkers.has(gap.to))))
       .sort((a, b) => b.meanMin - a.meanMin || b.n - a.n)[0];

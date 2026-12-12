@@ -3,6 +3,7 @@ import type { CaseThroughputMetric, CaseThroughputOptions, HistoricalTrendBucket
 import { completionActivities, completionMarker } from './completion';
 import { assertProcessScope, hasRepeatedActivity } from './traces';
 import { bucketGrid, observationWindow } from './time';
+import { aggregateEvidence } from './metrics';
 
 export function getHistoricalTrends(traces: readonly Trace[], buckets: TimeBucketOptions): HistoricalTrends {
   assertProcessScope(traces);
@@ -36,7 +37,7 @@ export function getHistoricalTrends(traces: readonly Trace[], buckets: TimeBucke
   };
 }
 
-export function getCaseThroughput(traces: readonly Trace[], options: CaseThroughputOptions): CaseThroughputMetric {
+function caseThroughput(traces: readonly Trace[], options: CaseThroughputOptions): CaseThroughputMetric {
   assertProcessScope(traces);
   const grid = bucketGrid(options.buckets);
   const window = observationWindow(traces);
@@ -71,4 +72,9 @@ export function getCaseThroughput(traces: readonly Trace[], options: CaseThrough
     caseKeys.push(trace.caseKey);
   }
   return { ...base, value: caseKeys.length / buckets.length, n: caseKeys.length, caseKeys, buckets, unavailable: null };
+}
+
+export function getCaseThroughput(traces: readonly Trace[], options: CaseThroughputOptions): CaseThroughputMetric {
+  const metric = caseThroughput(traces, options);
+  return { ...metric, evidence: aggregateEvidence(metric) };
 }

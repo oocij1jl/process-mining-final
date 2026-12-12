@@ -7,6 +7,7 @@ import {
 import type { StageIndex } from './festival-readiness';
 import { caseMetric } from './metrics';
 import { firstOccurrence, firstStart, hasRework, MINUTE_MS } from './traces';
+import { eventEvidence } from './v04-validation';
 
 function elapsedBetween(start?: EventRow, end?: EventRow): number | undefined {
   if (start && end && end.timestampMs >= start.timestampMs) {
@@ -31,6 +32,12 @@ function equipmentReadiness(traces: readonly Trace[], config: FestivalKPIConfig,
       const setup = linkedDeadline ? stageSetupStart(resolveEquipmentStage(trace, stages).stage) : undefined;
       return onTimeValue(measureEquipmentReadiness(trace, source, setup).onTime);
     },
+    trace => {
+      const setup = linkedDeadline ? stageSetupStart(resolveEquipmentStage(trace, stages).stage) : undefined;
+      const measure = measureEquipmentReadiness(trace, source, setup);
+      return { start: eventEvidence(setup), end: eventEvidence(measure.readyEvent), deadlineMs: measure.deadlineMs ?? null,
+        unavailableReason: !measure.readyEvent ? 'missing_equipment_ready' : 'missing_or_ambiguous_deadline' };
+    },
   );
 }
 
@@ -45,11 +52,17 @@ function stageKPIs(traces: readonly Trace[], config: FestivalKPIConfig): Metric[
           ?? (config.stageHandoverPointFallback ? firstOccurrence(trace, 'Stage Handover') : undefined);
         return elapsedBetween(handover, firstOccurrence(trace, 'Stage Ready'));
       },
+      trace => ({ start: eventEvidence(firstStart(trace, 'Stage Handover') ??
+        (config.stageHandoverPointFallback ? firstOccurrence(trace, 'Stage Handover') : undefined)),
+      end: eventEvidence(firstOccurrence(trace, 'Stage Ready')), unavailableReason: 'missing_or_invalid_preparation_interval' }),
     ),
     caseMetric(
       'stage_on_time_rate', '%', 'Stage Ready at or before scheduled_start among cases with both timestamps.',
       'No stage cases have both readiness and a valid scheduled_start.', traces, 'rate',
       trace => onTimeValue(measureStageReadiness(trace).onTime),
+      trace => { const measure = measureStageReadiness(trace); return {
+        end: eventEvidence(measure.readyEvent), deadlineMs: measure.deadlineMs ?? null,
+        unavailableReason: !measure.readyEvent ? 'missing_stage_ready' : 'missing_or_ambiguous_deadline' }; },
     ),
     caseMetric(
       'stage_recheck_rate', '%',
@@ -73,6 +86,7 @@ function equipmentKPIs(traces: readonly Trace[], config: FestivalKPIConfig): Met
       'equipment_lead_time_mean', 'min', 'Mean elapsed time from Equipment Requested to Equipment Ready.',
       'No equipment cases have valid request and readiness timestamps.', traces, 'mean',
       trace => elapsedBetween(firstOccurrence(trace, 'Equipment Requested'), firstOccurrence(trace, 'Equipment Ready')),
+      trace => ({ start: eventEvidence(firstOccurrence(trace, 'Equipment Requested')), end: eventEvidence(firstOccurrence(trace, 'Equipment Ready')) }),
     ),
     caseMetric(
       'equipment_substitution_rate', '%', 'Cases with Substitute Search among discovered equipment cases.',
@@ -165,12 +179,14 @@ function audienceKPIs(traces: readonly Trace[], context: KPIContext): Metric[] {
         const timeline = timelines.get(caseKey);
         return elapsedBetween(timeline?.arrival, timeline?.verificationStart);
       },
+      ({ caseKey }) => ({ start: eventEvidence(timelines.get(caseKey)?.arrival), end: eventEvidence(timelines.get(caseKey)?.verificationStart) }),
     ),
     caseMetric(
       'audience_entry_elapsed_mean', 'min', 'Mean elapsed time from Join Entry Queue to Entry Complete for successful entries.',
       'No completed entries have a valid queue arrival and completion.',
       traces.filter(trace => completed.has(trace.caseKey)), 'mean',
       ({ caseKey }) => elapsedBetween(timelines.get(caseKey)?.arrival, completed.get(caseKey)),
+      ({ caseKey }) => ({ start: eventEvidence(timelines.get(caseKey)?.arrival), end: eventEvidence(completed.get(caseKey)) }),
     ),
     caseMetric(
       'audience_manual_verification_rate', '%', 'Cases with Manual Ticket Check among discovered audience cases.',
@@ -194,10 +210,12 @@ function audienceKPIs(traces: readonly Trace[], context: KPIContext): Metric[] {
       caseMetric(
         `audience_${outcome}_count`, 'cases', `Count of ${outcome} entries among cases with a known outcome.`,
         'No cases have a known entry outcome.', traces, 'count', observe,
+        ({ caseKey }) => ({ end: eventEvidence(timelines.get(caseKey)?.outcome?.event) }),
       ),
       caseMetric(
         `audience_${outcome}_rate`, '%', `Share of ${outcome} entries among cases with a known outcome.`,
         'No cases have a known entry outcome.', traces, 'rate', observe,
+        ({ caseKey }) => ({ end: eventEvidence(timelines.get(caseKey)?.outcome?.event) }),
       ),
     );
   }

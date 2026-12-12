@@ -1,7 +1,8 @@
 import type { KPIContext, Metric, Target, TargetEvaluation, Trace } from '../contracts';
 import { getCaseThroughput } from './history';
 import { festivalKPIs } from './festival-kpis';
-import { caseMetric, compareMeasured, repeatedActivityMetric } from './metrics';
+import { aggregateEvidence, caseMetric, compareMeasured, repeatedActivityMetric } from './metrics';
+import { eventEvidence } from './v04-validation';
 import { resourceKeyForTrace } from './resource-identity';
 import { intersectMs, intervalMs, resourceIntervals, unionIntervals } from './resources';
 import type { Interval } from './resources';
@@ -61,7 +62,7 @@ function shiftMetrics(traces: readonly Trace[], context: KPIContext): Metric[] {
     eligible: known.size, n,
     ...(n ? {} : { reason: 'No known resources have both measured activity intervals and valid shifts.' }),
   };
-  return [
+  const metrics: Metric[] = [
     {
       ...coverage, id: 'resource_utilization', unit: '%', value: n ? (clippedMs * 100) / availableMs : null,
       definition: 'Unioned busy time within unioned shifts divided by available shift time for resources with both types of evidence.',
@@ -75,20 +76,23 @@ function shiftMetrics(traces: readonly Trace[], context: KPIContext): Metric[] {
       problemCaseKeys: { min: null, max: n ? [...conflictCases] : null },
     },
   ];
+  return metrics.map(metric => ({ ...metric, evidence: aggregateEvidence(metric) }));
 }
 
 export function getKPIs(traces: readonly Trace[], context: KPIContext): Metric[] {
   assertProcessScope(traces, context.processKey);
-  return [
+  const metrics: Metric[] = [
     caseMetric(
       'case_elapsed_mean', 'min', 'Mean first-to-last elapsed time across all accepted events in each case.',
       'No cases in the current selection.', traces, 'mean', trace => trace.elapsedMin,
+      trace => ({ start: eventEvidence(trace.events[0]), end: eventEvidence(trace.events.at(-1)) }),
     ),
     ...shiftMetrics(traces, context),
     repeatedActivityMetric(traces),
     ...festivalKPIs(traces, context),
     ...(context.caseThroughput ? [getCaseThroughput(traces, context.caseThroughput)] : []),
   ];
+  return metrics.map(metric => metric.evidence ? metric : { ...metric, evidence: aggregateEvidence(metric) });
 }
 
 export function evaluateTargets(metrics: readonly Metric[], targets: readonly Target[]): TargetEvaluation[] {
