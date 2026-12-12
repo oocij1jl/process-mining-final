@@ -14,6 +14,7 @@ import type {
   ValidationResult,
   Variant,
 } from './contracts';
+import type { BpmnObservedTransition } from './v04-contracts';
 
 /** The XES parser supplies the canonical mapping. Import policy matches CSV. */
 export type XesImportOptions = Omit<ImportOptions, 'mapping'>;
@@ -247,6 +248,9 @@ export interface AudienceDay {
   /** Dense civil-hour labels within the observed local hour span, including zero counts. */
   completionHours: { hour: number; count: number; caseKeys: CaseKey[] }[];
   peakHourlyCompletedCount: number;
+  /** v0.4: outcome-day rejections; absent until the additive runtime slice ships. */
+  rejectedCount?: number;
+  rejectedCaseKeys?: CaseKey[];
 }
 
 export interface AudienceDayAnalysis {
@@ -449,6 +453,10 @@ export interface BpmnComparison {
     skippedTransitionCount: number | null;
     deviations: Edge[];
   };
+  /** v0.4: one row per observed DFG edge, including skipped/unsupported rows. */
+  observedTransitions?: BpmnObservedTransition[];
+  /** v0.4: supported reference task adjacency, independent of observed counts. */
+  allowedTaskRelations?: { fromTaskId: string; toTaskId: string }[];
 }
 
 /** Planned runtime exports from src/engine/index.ts. Providers may implement a subset. */
@@ -474,6 +482,10 @@ export interface V03EngineApi {
   getPatternEvidence(traces: readonly Trace[]): PatternAnalysis;
   buildReplayIndex(traces: readonly Trace[], completion?: CompletionDefinition): ReplayIndex;
   getReplayFrame(index: ReplayIndex, query: ReplayQuery): ReplayFrame;
+  /** Existing runtime helper, now part of the typed provider boundary. */
+  advanceReplayCursor(
+    window: EventWindow, anchorMs: number, elapsedMs: number, speedMinutesPerSecond: number,
+  ): ReplayPlaybackPosition;
   getAudienceDays(traces: readonly Trace[], timeZone: string): AudienceDayAnalysis;
   compareAudienceGates(traces: readonly Trace[], options: AudienceGateOptions): AudienceGateComparison;
   getBpmnComparison(
