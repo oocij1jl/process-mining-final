@@ -60,6 +60,8 @@ import {
   heatPosition,
   statOf,
   type PerfStat,
+  STAT_KEY,
+  STAT_OF_KEY,
 } from './analysis/perfInterp';
 import type { PerformanceInterpretation, PerformanceMeasurement } from '../v04-contracts';
 
@@ -101,7 +103,9 @@ function Explorer({ navigate }: { navigate: (p: PageId) => void }) {
   const minAct = displayFilter.minActivityCount;
   const setMinDfg = (n: number) => dispatch({ type: 'SET_VIEW', view: { displayFilter: { ...displayFilter, minEdgeCount: n } } });
   const setMinAct = (n: number) => dispatch({ type: 'SET_VIEW', view: { displayFilter: { ...displayFilter, minActivityCount: n } } });
-  const [perfStat, setPerfStat] = useState<PerfStat>('meanMin');
+  // One statistic for the engine call, Summary, Map, Inspector and Findings (V04 §16).
+  const perfStat: PerfStat = STAT_KEY[state.view.performanceStatistic ?? 'mean'];
+  const setPerfStat = (k: PerfStat) => dispatch({ type: 'SET_VIEW', view: { performanceStatistic: STAT_OF_KEY[k] } });
   const [minWtn, setMinWtn] = useState(1);
   const [perfMetric, setPerfMetric] = useState<GapType>('inter_event');
   const [variantId, setVariantId] = useState<string | null>(null);
@@ -243,7 +247,12 @@ function Explorer({ navigate }: { navigate: (p: PageId) => void }) {
   // Colour domain: the whole scope, never the display filter (V04 §3.2). With the engine's
   // interpretation it covers eligible measurements only; legacy builds use every measured transition.
   const perfScale = useMemo(() => {
-    if (interp) return heatDomain(interp, perfMetric, perfStat);
+    if (interp) {
+      // Engine scale for the selected statistic over the whole scope; own domain only for older engine DTOs.
+      const sc = interp.heatmapScale?.[perfMetric];
+      if (sc) return sc.minMin === null || sc.maxMin === null ? { min: 0, max: 0, any: false } : { min: sc.minMin, max: sc.maxMin, any: true };
+      return heatDomain(interp, perfMetric, perfStat);
+    }
     if (!perf || !dfgData) return null;
     const vals = dfgData.edges
       .map((e) => gapFor(perf.gaps, perfMetric, e.from, e.to)?.meanMin)

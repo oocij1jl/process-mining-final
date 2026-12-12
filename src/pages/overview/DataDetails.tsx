@@ -2,7 +2,7 @@
 import { useMemo, useState } from 'react';
 import type { Issue } from '../../contracts';
 import type { XesIssue } from '../../v03-contracts';
-import { ENGINE_FUNCTIONS, V03_FUNCTIONS, V04_FUNCTIONS, hasCapability, type EngineResult } from '../../adapters/engineAdapter';
+import { ENGINE_FUNCTIONS, V03_FUNCTIONS, V04_FUNCTIONS, V04_VALIDATION_FUNCTIONS, hasCapability, type EngineResult } from '../../adapters/engineAdapter';
 import { useAnalysis } from '../../state/analysis';
 import { useStore } from '../../state/store';
 import { caseLabel, fmtInstant, fmtMinutes, plural } from '../../lib/format';
@@ -238,7 +238,7 @@ function EngineStatus() {
       <div>
         <div className="mb-1.5 text-xs font-semibold text-slate-600">v0.4 capabilities (shared contract) in this build</div>
         <div className="grid gap-1.5 sm:grid-cols-2 lg:grid-cols-3">
-          {V04_FUNCTIONS.map((fn) => {
+          {[...V04_FUNCTIONS, ...V04_VALIDATION_FUNCTIONS].map((fn) => {
             const present = hasCapability(a.api, fn);
             return row(fn, present ? 'available' : 'waiting for engine', present ? 'ok' : 'not_implemented', present ? undefined : 'Typed in the v0.4 contract; the engine build does not export it yet.');
           })}

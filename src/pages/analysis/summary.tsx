@@ -16,6 +16,8 @@ import { Icon } from '../../components/icons';
 import type { GapType } from './graphs';
 import { rankedMeasurements, type PerfStat } from './perfInterp';
 
+const STAT_WORD: Record<PerfStat, string> = { meanMin: 'mean', medianMin: 'median', p95Min: 'P95', maxMin: 'maximum' };
+
 /** Festival rework KPIs (engine definitions) per process. */
 const FESTIVAL_REWORK_KPI: Record<string, string> = {
   stage: 'stage_recheck_rate',
@@ -83,7 +85,7 @@ export function ModeSummary({
       </>
     );
   } else if (mode === 'performance' && interp) {
-    // Engine ranking (V04 §3.2): eligible measurements only, sufficient support first, by mean.
+    // Engine ranking for the selected statistic (V04 §16): eligible measurements only, sufficient support first.
     const top = rankedMeasurements(interp, perfMetric).slice(0, 3);
     const service = rankedMeasurements(interp, 'service')[0];
     const spans = interp.measurements.filter((m) => m.metricType === perfMetric && m.investigation.reason === 'normal_performance_span' && m.statistics.n > 0);
@@ -91,11 +93,11 @@ export function ModeSummary({
       <>
         {top.length ? (
           <>
-            <span>Longest average {perfMetric === 'matched_gap' ? 'waits before the next start' : 'times between steps'}: </span>
+            <span>Longest {STAT_WORD[perfStat]} {perfMetric === 'matched_gap' ? 'waits before the next start' : 'times between steps'}: </span>
             {top.map((m, i) => (
               <span key={m.id}>
                 {i > 0 && <span> · </span>}
-                <Link onClick={() => onPickEdge(m.from, m.to!)}>{m.from} → {m.to}</Link> <b>{fmtMinutes(m.statistics.meanMin)}</b>{' '}
+                <Link onClick={() => onPickEdge(m.from, m.to!)}>{m.from} → {m.to}</Link> <b>{fmtMinutes(m.statistics[perfStat])}</b>{' '}
                 <span className="text-slate-500">(n={m.statistics.n}{m.support === 'low' ? ', low support' : ''})</span>
               </span>
             ))}
@@ -105,7 +107,7 @@ export function ModeSummary({
           <span>No eligible transition for this time measure in the current scope.</span>
         )}
         {service && (
-          <span className="text-slate-600"> Service time to review: {service.from} <b>{fmtMinutes(service.statistics.meanMin)}</b> (n={service.statistics.n}).</span>
+          <span className="text-slate-600"> Service time to review: {service.from} <b>{fmtMinutes(service.statistics[perfStat])}</b> (n={service.statistics.n}).</span>
         )}
         {spans.length > 0 && (
           <span className="text-slate-500"> {spans.map((m) => `${m.from} → ${m.to}`).join(', ')} is the recorded performance itself: neutral colour, not ranked.</span>

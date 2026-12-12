@@ -9,7 +9,7 @@ import type { DesignRecord, PageId } from '../state/types';
 import { useAnalysis } from '../state/analysis';
 import { useStore, useWorkspace } from '../state/store';
 import { bpmnIdentity, useDesignIdentity } from '../state/evaluations';
-import { evaluationStaleReasons, parameterFingerprint, STALE_TEXT } from '../lib/evaluation';
+import { staleReasonsVia, parameterFingerprint, STALE_TEXT } from '../lib/evaluation';
 import { ENGINE_VERSION } from '../lib/version';
 import { fmtInstant, fmtMinutes } from '../lib/format';
 import { Badge, Card } from './ui';
@@ -28,7 +28,7 @@ function summary(s: DesignEvaluationSnapshot): string {
 export function LifecycleTrail({ design, navigate }: { design: DesignRecord; navigate: (p: PageId) => void }) {
   const ws = useWorkspace();
   const { dispatch } = useStore();
-  const { scope, provider } = useAnalysis();
+  const { scope, provider, api } = useAnalysis();
   const current = useDesignIdentity(design);
   const evaluations = (ws?.evaluationSnapshots ?? []).filter((e) => e.binding.design.designId === design.id);
   const [params, setParams] = useState<Record<string, string>>({});
@@ -46,7 +46,7 @@ export function LifecycleTrail({ design, navigate }: { design: DesignRecord; nav
   const plans = ws.plans.filter((p) => p.designId === design.id);
   const reasonsOf = (e: DesignEvaluationSnapshot): EvaluationStaleReason[] =>
     current
-      ? evaluationStaleReasons(e, { scope, provider, design: current, bpmn: bpmnIdentity(design, ws), parameterFingerprint: params[e.id] ?? null, inputFingerprint: null, engineVersion: ENGINE_VERSION })
+      ? staleReasonsVia(api, e, { scope, provider, design: current, bpmn: bpmnIdentity(design, ws), parameterFingerprint: params[e.id] ?? null, inputFingerprint: null, engineVersion: ENGINE_VERSION })
       : [];
   const link = (p: PageId, label: string) => (
     <button type="button" className="font-medium text-brand-600 hover:underline" onClick={() => { dispatch({ type: 'SET_ACTIVE_DESIGN', id: design.id }); navigate(p); }}>{label}</button>

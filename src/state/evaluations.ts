@@ -40,6 +40,19 @@ export function useDesignIdentity(d: DesignRecord | null): DesignRevisionIdentit
   return id;
 }
 
+/** Current identities of several designs (async hashes), keyed by design id. */
+export function useDesignIdentities(designs: readonly DesignRecord[]): ReadonlyMap<string, DesignRevisionIdentity> {
+  const [ids, setIds] = useState<ReadonlyMap<string, DesignRevisionIdentity>>(new Map());
+  useEffect(() => {
+    let cancelled = false;
+    void Promise.all(designs.map((d) => designIdentity(d))).then((xs) => !cancelled && setIds(new Map(xs.map((x) => [x.designId, x]))));
+    return () => {
+      cancelled = true;
+    };
+  }, [designs]);
+  return ids;
+}
+
 type Common = { design: DesignRecord; ws: ProcessWorkspace; scope: AnalysisScope; provider: ProviderKind; assumptions: string[] };
 
 async function binding(c: Common, model: DesignEvaluationModel): Promise<DesignEvaluationBinding> {

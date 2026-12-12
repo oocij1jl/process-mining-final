@@ -120,6 +120,8 @@ export interface ViewState {
   displayFilter?: { minActivityCount: number; minEdgeCount: number };
   /** Festival readiness: which equipment deadline the user chose (null = not computed yet). */
   readinessDeadline?: 'required_ready_at' | 'linked_stage_setup_start' | null;
+  /** Performance statistic passed to getPerformanceInterpretation (V04 §16); absent = mean. */
+  performanceStatistic?: 'mean' | 'median' | 'max' | 'p95';
 }
 
 export type DesignStatus = 'draft' | 'ready' | 'approved' | 'rejected';

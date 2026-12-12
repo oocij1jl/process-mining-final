@@ -168,6 +168,7 @@ export function DesignPage({ navigate }: { navigate: (p: PageId) => void }) {
                           <div className="mt-0.5 flex flex-wrap items-center gap-1 text-[11px] text-slate-500">
                             {kpiName(f.metricId)} · {fmtValue(f.value, f.unit)} · {plural(f.caseKeys.length, 'case')}
                             {f.support === 'low' && <Badge tone="amber">low support</Badge>}
+                            {f.performanceStatistic && <Badge tone="neutral" title="Statistic of the shared performance interpretation this finding was computed with">{f.performanceStatistic === 'max' ? 'maximum' : f.performanceStatistic}</Badge>}
                             {linked && <Badge tone="brand">has design</Badge>}
                           </div>
                         </button>

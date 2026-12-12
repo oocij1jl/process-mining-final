@@ -10,7 +10,15 @@ import { Badge, Button, cx } from '../../components/ui';
 import { Icon } from '../../components/icons';
 
 /** Clickable list of the cases behind a number. Picking a case opens its timeline in the inspector. */
-export function CaseList({ caseKeys, onPick, limit = 12, label }: { caseKeys: readonly string[]; onPick: (k: string) => void; limit?: number; label?: ReactNode }) {
+function fmtMeasure(m: { value: number | null; unit: string } | undefined): string {
+  if (!m || m.value === null) return 'not measurable';
+  if (m.unit === 'min') return fmtMinutes(m.value);
+  if (m.unit === 'indicator') return m.value === 1 ? 'yes' : 'no';
+  return `${m.value} ${m.unit}`;
+}
+
+/** `measures`: the metric's own per-case measurement (e.g. preparation minutes); shown instead of the whole-case span. */
+export function CaseList({ caseKeys, onPick, limit = 12, label, measures }: { caseKeys: readonly string[]; onPick: (k: string) => void; limit?: number; label?: ReactNode; measures?: ReadonlyMap<string, { value: number | null; unit: string; reason: string | null }> }) {
   const { traceByKey } = useAnalysis();
   const [all, setAll] = useState(false);
   if (!caseKeys.length) return <div className="text-[13px] text-slate-500">No case-level evidence for this item.</div>;
@@ -29,7 +37,9 @@ export function CaseList({ caseKeys, onPick, limit = 12, label }: { caseKeys: re
               <button type="button" onClick={() => onPick(k)} className="flex w-full items-center gap-2 px-2.5 py-1.5 text-left hover:bg-brand-50/50">
                 <span className="font-mono text-[12.5px] font-semibold text-brand-700">{caseLabel(k)}</span>
                 <span className="min-w-0 flex-1 truncate text-[11.5px] text-slate-500">{t ? t.sequence.map((e) => e.activity).join(' → ') : 'not in current data'}</span>
-                {t && <span className="shrink-0 text-[11.5px] text-slate-500 tabular">{fmtMinutes(t.elapsedMin)}</span>}
+                {measures ? (
+                  <span className="shrink-0 text-[11.5px] font-medium text-slate-700 tabular" title={measures.get(k)?.reason ?? undefined}>{fmtMeasure(measures.get(k))}</span>
+                ) : t && <span className="shrink-0 text-[11.5px] text-slate-500 tabular">{fmtMinutes(t.elapsedMin)}</span>}
                 <Icon name="chevronRight" className="h-3.5 w-3.5 shrink-0 text-slate-300" />
               </button>
             </li>
@@ -205,6 +215,7 @@ export function FindingCard({
       <div className="flex flex-wrap items-center gap-1.5">
         <Badge tone={rule?.startsWith('target') ? 'red' : rule === 'rework' ? 'amber' : 'brand'}>{(rule && RULE_LABEL[rule]) ?? 'Finding'}</Badge>
         {f.support === 'low' && <Badge tone="amber" title="Fewer than 3 observations">low support</Badge>}
+        {f.performanceStatistic && <Badge tone="neutral" title="Statistic of the shared performance interpretation this finding was computed with">{f.performanceStatistic === 'max' ? 'maximum' : f.performanceStatistic}</Badge>}
       </div>
       <p className="mt-1.5 text-[13px] font-medium leading-snug text-slate-800">{displayEngineText(f.text)}</p>
       <div className="mt-1 flex flex-wrap gap-x-3 text-[11.5px] text-slate-500 tabular">

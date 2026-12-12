@@ -9,7 +9,7 @@ import type { FestivalEquipmentState } from '../../v04-contracts';
 import { callEngine, hasCapability, V04_PENDING_MESSAGE } from '../../adapters/engineAdapter';
 import { useAnalysis } from '../../state/analysis';
 import { useStore } from '../../state/store';
-import { plural } from '../../lib/format';
+import { caseLabel, plural } from '../../lib/format';
 import { Card, EngineGate, Notice, Segmented, Table, Td, Th } from '../../components/ui';
 
 const EQ_LABEL: Record<FestivalEquipmentState, string> = {
@@ -104,7 +104,7 @@ export function ReadinessCrossTab({ allStage, allEquipment }: { allStage: Trace[
                         <div className="mb-1 text-[12.5px] font-medium text-slate-700">{drill.title} · {plural(drill.keys.length, 'stage case')}</div>
                         <div className="flex flex-wrap gap-1">
                           {drill.keys.map((k) => (
-                            <button key={k} type="button" onClick={() => dispatch({ type: 'SET_VIEW', view: { selectedCaseKey: k } })} className="rounded border border-slate-200 px-1.5 py-0.5 font-mono text-[11px] text-brand-700 hover:bg-brand-50">{k}</button>
+                            <button key={k} type="button" onClick={() => dispatch({ type: 'SET_VIEW', view: { selectedCaseKey: k } })} title={k} className="rounded border border-slate-200 px-1.5 py-0.5 font-mono text-[11px] text-brand-700 hover:bg-brand-50">{caseLabel(k)}</button>
                           ))}
                         </div>
                       </div>

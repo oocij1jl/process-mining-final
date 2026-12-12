@@ -20,7 +20,7 @@ import { Icon } from '../components/icons';
 import type { BpmnModelerHandle } from '../components/BpmnModeler';
 import { Badge, Button, Card, EmptyState, EngineGate, InfoTip, Metric, Notice, PageHeader, Segmented, Select, Table, Tabs, Td, Th, Unavailable } from '../components/ui';
 import { dfgGraph } from './analysis/graphs';
-import { PlanReality } from './model/PlanReality';
+import { PlanReality, type ComparableModel } from './model/PlanReality';
 
 /** The pool with the most tasks (the operational process), as in the compare summary. */
 const mainProcess = mainProcessOf;
@@ -158,6 +158,14 @@ function Studio({ navigate }: { navigate: (p: PageId) => void }) {
   };
 
   const asIsProc = useMemo(() => mainProcess(asIsXml), [asIsXml]);
+  const toBeProc = useMemo(() => mainProcess(toBeXml), [toBeXml]);
+  const refToBeXml = manifestToBe ? state.bpmnDocs[manifestToBe] : undefined;
+  const refToBeProc = useMemo(() => mainProcess(refToBeXml), [refToBeXml]);
+  const comparable = useMemo<ComparableModel[]>(() => [
+    { id: 'asis', label: `As-is${asIsName ? ` (${asIsName})` : ''}`, name: asIsName, proc: asIsProc, toBe: false },
+    ...(revision && toBeXml ? [{ id: 'tobe', label: `To-be r${revision.revision}`, name: `${revision.note} · r${revision.revision}`, proc: toBeProc, toBe: true }] : []),
+    ...(manifestToBe && refToBeXml ? [{ id: 'reftobe', label: `Reference To-be (${manifestToBe})`, name: manifestToBe, proc: refToBeProc, toBe: true }] : []),
+  ], [asIsName, asIsProc, revision, toBeXml, toBeProc, manifestToBe, refToBeXml, refToBeProc]);
   const dfgSpec = useMemo(() => (dfg?.status === 'ok' ? dfgGraph(dfg.data, { minCount: 1 }) : null), [dfg]);
   const [sel, setSel] = useState<GraphSelection>(null);
 
@@ -258,7 +266,7 @@ function Studio({ navigate }: { navigate: (p: PageId) => void }) {
         />
       )}
 
-      {tab === 'reality' && <PlanReality proc={asIsProc} modelName={asIsName} onOpenMapping={() => setTab('mapping')} />}
+      {tab === 'reality' && <PlanReality models={comparable} onOpenMapping={() => setTab('mapping')} />}
 
       {tab === 'mapping' && <Mapping asIsName={asIsName} asIsXml={asIsXml} revision={revision} toBeXml={toBeXml} />}
     </div>
@@ -528,7 +536,7 @@ function ToBeEditor({
       ) : (
         <Notice tone="warning" title="This revision’s XML is not loaded in this browser session">
           Models are not stored in the browser by default. Restore it below, re-import the file you exported for r{revision?.revision} with “Re-import edited file”, or start a new copy.
-          {revision && <Suspense fallback={null}><RevisionRestore revision={revision} /></Suspense>}
+          {revision && <Suspense fallback={null}><RevisionRestore key={revision.docName} revision={revision} /></Suspense>}
           <div className="mt-2 flex flex-wrap gap-2">
             {asIsAvailable && <Button size="sm" onClick={() => onStart('asis')}>Copy the As-is model</Button>}
             <Button size="sm" onClick={() => onStart('blank')}>Start blank</Button>

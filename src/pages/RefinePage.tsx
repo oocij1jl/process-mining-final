@@ -22,9 +22,9 @@ import { ImpactMatrix, quadrant, QUADRANT_LABEL } from '../components/ImpactMatr
 import { Badge, Button, Card, EmptyState, EngineGate, Field, InfoTip, Input, Notice, PageHeader, Segmented, Select, Table, Td, Th, Unavailable, cx } from '../components/ui';
 import { StatusBadge } from './MonitorPage';
 import type { AudienceGateOptions } from '../v03-contracts';
-import type { AudienceGateSnapshot, DesignEvaluationSnapshot } from '../v04-contracts';
-import { bpmnIdentity, festivalGateEvaluation, genericQueueEvaluation, useDesignIdentity } from '../state/evaluations';
-import { evaluationStaleReasons, queueInputFingerprint, parameterFingerprint, STALE_TEXT } from '../lib/evaluation';
+import type { AudienceGateSnapshot, DesignEvaluationSnapshot, DesignRevisionIdentity } from '../v04-contracts';
+import { bpmnIdentity, festivalGateEvaluation, genericQueueEvaluation, useDesignIdentities, useDesignIdentity } from '../state/evaluations';
+import { staleReasonsVia, queueInputFingerprint, parameterFingerprint, STALE_TEXT } from '../lib/evaluation';
 import { ENGINE_VERSION } from '../lib/version';
 
 export function scenarioStale(s: ScenarioRecord, ws: ProcessWorkspace, scope: ReturnType<typeof useAnalysis>['scope'], provider: string) {
@@ -195,7 +195,9 @@ function GateScenario({ navigate }: { navigate: (p: PageId) => void }) {
   // Scenario-local analysis day (V04_CONTRACT §7): chosen from the cases the global scope already
   // selected. It never reads or writes the global date / case filter.
   const timeZone = state.dataset?.metadata?.timezone ?? null;
-  const [day, setDay] = useState<string | null>(null);
+  // Start from the day of the scenario on screen, so returning to this page does not make
+  // that run look out of date only because the picker was reset.
+  const [day, setDay] = useState<string | null>(() => ws.scenarios.find((x) => x.id === ws.selectedScenarioId)?.day ?? null);
   const daily = hasCapability(api, 'compareAudienceGates');
   const audienceDays = useMemo(
     () => (timeZone && daily && hasCapability(api, 'getAudienceDays') ? callEngine(api, 'getAudienceDays', selectedTraces, timeZone) : null),
@@ -305,6 +307,7 @@ function GateScenario({ navigate }: { navigate: (p: PageId) => void }) {
   const selected = ws.scenarios.find((x) => x.id === ws.selectedScenarioId) ?? null;
   const selectedDesign = selected?.designId ? ws.designs.find((d) => d.id === selected.designId) ?? null : null;
   const evalStale = useEvaluationStale(selected?.evaluationId, selectedDesign);
+  const designIds = useDesignIdentities(ws.designs);
   const dayStale = selected && (selected.day ?? null) !== day ? `This run is for ${selected.day ? dayLabelOf(selected.day) : 'all selected cases'}; the scenario day is now ${day ? dayLabelOf(day) : 'all selected cases'}.` : null;
   const staleReason = selected ? scenarioStale(selected, ws, scope, provider) ?? dayStale ?? evalStale : null;
   const apply = () => {
@@ -418,7 +421,7 @@ function GateScenario({ navigate }: { navigate: (p: PageId) => void }) {
             change: `${s.baseline.gateCount} → ${s.candidate.gateCount} gates${s.day ? ` · ${dayLabelOf(s.day)}` : ''}`,
             service: s.params.serviceMode === 'observed' ? 'from log' : `${s.params.assumedServiceSec} s`,
             n: s.inputCount,
-            stale: scenarioStale(s, ws, scope, provider) ?? ((s.day ?? null) !== day ? 'other scenario day' : null),
+            stale: scenarioStale(s, ws, scope, provider) ?? ((s.day ?? null) !== day ? 'other scenario day' : null) ?? rowEvaluationStale(s.evaluationId, ws, designIds, api, scope, provider),
             selected: s.id === ws.selectedScenarioId,
           }))}
           onSelect={(id) => dispatch({ type: 'SELECT_SCENARIO', id })}
@@ -479,7 +482,7 @@ function DayComparison({ params: p }: { params: ScenarioParams }) {
               <thead>
                 <tr>
                   <Th>Day</Th>
-                  <Th align="right">Attempts · completed</Th>
+                  <Th align="right">Arrivals · completed · rejected <span className="normal-case">(outcome day)</span></Th>
                   <Th align="right">Observed wait <span className="normal-case">(log)</span></Th>
                   <Th align="right">{p.baselineGates} gates <span className="normal-case">(modeled)</span></Th>
                   <Th align="right">{p.candidateGates} gates <span className="normal-case">(modeled)</span></Th>
@@ -490,7 +493,7 @@ function DayComparison({ params: p }: { params: ScenarioParams }) {
                 {(rows ?? []).map(({ day, result }) => (
                   <tr key={day.date}>
                     <Td className="whitespace-nowrap font-medium">{dayLabel.format(new Date(`${day.date}T12:00`))}</Td>
-                    <Td align="right" className="tabular">{fmtNumber(day.attemptCount)} · {fmtNumber(day.completedCount)}</Td>
+                    <Td align="right" className="tabular">{fmtNumber(day.attemptCount)} · {fmtNumber(day.completedCount)} · {day.rejectedCount === undefined ? 'n/a' : fmtNumber(day.rejectedCount)}</Td>
                     {result.status !== 'ok' ? (
                       <Td className="text-xs text-slate-500" >{'message' in result ? String(result.message) : 'Not available'}</Td>
                     ) : (
@@ -557,7 +560,7 @@ function LocalDayPicker({ days, value, onChange, timeZone, daily, missing }: { d
 /** Stale reasons of a stored design evaluation (derived, never stored). */
 function useEvaluationStale(evaluationId: string | undefined, design: DesignRecord | null): string | null {
   const ws = useWorkspace();
-  const { scope, provider } = useAnalysis();
+  const { scope, provider, api } = useAnalysis();
   const current = useDesignIdentity(design);
   const snap = evaluationId ? (ws?.evaluationSnapshots ?? []).find((e) => e.id === evaluationId) : undefined;
   const [params, setParams] = useState<string | null>(null);
@@ -572,8 +575,32 @@ function useEvaluationStale(evaluationId: string | undefined, design: DesignReco
     };
   }, [snap, design, ws?.targets]);
   if (!snap || !ws || !current) return null;
-  const reasons = evaluationStaleReasons(snap, {
+  const reasons = staleReasonsVia(api, snap, {
     scope, provider, design: current, bpmn: design ? bpmnIdentity(design, ws) : null, parameterFingerprint: params, inputFingerprint: null, engineVersion: ENGINE_VERSION,
+  });
+  return reasons.length ? reasons.map((r) => STALE_TEXT[r]).join(' ') : null;
+}
+
+/**
+ * Stale text of a history row's stored evaluation (design, To-be revision, scope, provider, engine).
+ * Parameter changes are judged only for the run on screen (useEvaluationStale).
+ */
+function rowEvaluationStale(
+  evaluationId: string | undefined,
+  ws: ProcessWorkspace,
+  ids: ReadonlyMap<string, DesignRevisionIdentity>,
+  api: ReturnType<typeof useAnalysis>['api'],
+  scope: ReturnType<typeof useAnalysis>['scope'],
+  provider: string,
+): string | null {
+  const snap = evaluationId ? (ws.evaluationSnapshots ?? []).find((e) => e.id === evaluationId) : undefined;
+  if (!snap) return null;
+  const design = ws.designs.find((d) => d.id === snap.binding.design.designId);
+  if (!design) return 'The linked design no longer exists.';
+  const current = ids.get(design.id);
+  if (!current) return null;
+  const reasons = staleReasonsVia(api, snap, {
+    scope, provider, design: current, bpmn: bpmnIdentity(design, ws), parameterFingerprint: null, inputFingerprint: null, engineVersion: ENGINE_VERSION,
   });
   return reasons.length ? reasons.map((r) => STALE_TEXT[r]).join(' ') : null;
 }
@@ -743,6 +770,7 @@ function GenericScenario({ navigate }: { navigate: (p: PageId) => void }) {
   const selected = list.find((s) => s.id === pick) ?? list.at(-1) ?? null;
   const genericDesign = selected?.designId ? ws.designs.find((d) => d.id === selected.designId) ?? null : null;
   const genericEvalStale = useEvaluationStale(selected?.evaluationId, genericDesign);
+  const genericDesignIds = useDesignIdentities(ws.designs);
   const stale = selected ? genericStale(selected, ws, scope, provider) ?? genericEvalStale : null;
   const apply = () => {
     if (!selected || stale) return;
@@ -858,7 +886,7 @@ function GenericScenario({ navigate }: { navigate: (p: PageId) => void }) {
             change: `${s.comparison.baseline.serverCount} → ${s.comparison.candidate.serverCount}${s.comparison.candidateServiceMultiplier !== 1 ? ` · ×${s.comparison.candidateServiceMultiplier}` : ''}`,
             service: s.params.serviceMode === 'observed' ? s.params.serviceActivity : `${s.params.assumedServiceSec} s`,
             n: s.inputCount,
-            stale: genericStale(s, ws, scope, provider),
+            stale: genericStale(s, ws, scope, provider) ?? rowEvaluationStale(s.evaluationId, ws, genericDesignIds, api, scope, provider),
             selected: s.id === selected?.id,
           }))}
           onSelect={setPick}

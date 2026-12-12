@@ -41,7 +41,7 @@ export function StatusBadge({ status }: { status: TargetEvaluation['status'] | u
 /** Festival headline KPIs shown first when no target is set (engine IDs). */
 const KEY_KPI_ORDER = ['stage_on_time_rate', 'stage_recheck_rate', 'audience_queue_wait_mean', 'equipment_on_time_rate', 'stage_preparation_mean', 'equipment_lead_time_mean'];
 
-type Drill = { title: string; subtitle?: string; caseKeys: string[] };
+type Drill = { title: string; subtitle?: string; caseKeys: string[]; measures?: ReadonlyMap<string, { value: number | null; unit: string; reason: string | null }> };
 
 export function MonitorPage({ navigate }: { navigate: (p: PageId) => void }) {
   return (
@@ -101,7 +101,7 @@ function Content({ navigate }: { navigate: (p: PageId) => void }) {
                   const measured = metrics.filter((m) => m.value !== null || ws.targets.some((t) => t.metricId === m.id)).sort((a, b) => rank(a) - rank(b));
                   const na = metrics.filter((m) => !measured.includes(m));
                   const card = (m: (typeof metrics)[number]) => (
-                    <KpiCard key={m.id} metric={m} target={ws.targets.find((t) => t.metricId === m.id)} status={evalMap.get(m.id)} onDrill={(keys, title) => open({ title, subtitle: m.definition, caseKeys: keys })} findings={fs} />
+                    <KpiCard key={m.id} metric={m} target={ws.targets.find((t) => t.metricId === m.id)} status={evalMap.get(m.id)} onDrill={(keys, title) => open({ title, subtitle: m.definition, caseKeys: keys, ...(m.evidence?.caseMeasurements.length ? { measures: new Map(m.evidence.caseMeasurements.map((c) => [c.caseKey, { value: c.value, unit: c.unit, reason: c.unavailableReason }])) } : {}) })} findings={fs} />
                   );
                   return (
                     <>
@@ -129,7 +129,7 @@ function Content({ navigate }: { navigate: (p: PageId) => void }) {
                     <div className="space-y-2">
                       <div className="text-[13.5px] font-semibold text-slate-800">{drill.title}</div>
                       {drill.subtitle && <p className="text-[12px] text-slate-500">{drill.subtitle}</p>}
-                      <CaseList caseKeys={drill.caseKeys} onPick={setCaseKey} />
+                      <CaseList caseKeys={drill.caseKeys} onPick={setCaseKey} measures={drill.measures} label={drill.measures ? 'Cases · this metric’s own measurement' : undefined} />
                     </div>
                   ) : (
                     <p className="text-[13px] text-slate-500">Click “show cases” on a KPI, or a bar in a chart below.</p>

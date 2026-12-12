@@ -136,6 +136,7 @@ export function AnalysisProvider({ children }: { children: ReactNode }) {
   const { dataset } = state;
   // Analysis inputs only. selectedCaseKey and other UI state are intentionally excluded.
   const { processKey, dateFrom, dateTo, throughputBucketMin, caseFilter, caseFilterKey } = state.view;
+  const performanceStatistic = state.view.performanceStatistic ?? 'mean';
   const workspace = useWorkspace();
   const provider = providerFor(dataset);
   const api = provider === 'ui_fixture' ? uiFixtureEngine : realEngine;
@@ -255,8 +256,8 @@ export function AnalysisProvider({ children }: { children: ReactNode }) {
   // V04 §3: one shared interpretation per scope, consumed by Findings, Summary, Map, Inspector and Export.
   const performanceInterpretation = useMemo<EngineResult<PerformanceInterpretation> | null>(() => {
     if (!ready || !scope || !performanceDomain) return null;
-    return callEngine(api, 'getPerformanceInterpretation', selectedTraces, { scope, domain: performanceDomain });
-  }, [api, ready, scope, performanceDomain, selectedTraces]);
+    return callEngine(api, 'getPerformanceInterpretation', selectedTraces, { scope, domain: performanceDomain, statistic: performanceStatistic });
+  }, [api, ready, scope, performanceDomain, selectedTraces, performanceStatistic]);
 
   const findings = useMemo<EngineResult<Finding[]> | null>(() => {
     if (!discovery || !kpis || !scope) return null;

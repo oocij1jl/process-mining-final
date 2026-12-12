@@ -17,7 +17,7 @@
 import * as engine from '../engine';
 import { EngineNotImplementedError } from '../engine';
 import type { V03EngineApi } from '../v03-contracts';
-import type { V04EngineApi } from '../v04-contracts';
+import type { V04EngineApi, V04ValidationApi } from '../v04-contracts';
 
 type CoreEngineApi = Pick<
   typeof engine,
@@ -40,11 +40,12 @@ type CoreEngineApi = Pick<
  * They become capabilities when the engine exports them; until then
  * `callEngine` keeps returning `not_implemented`. No stub or cast advertises them.
  */
-export type EngineApi = CoreEngineApi & Partial<V03EngineApi> & Partial<V04EngineApi>;
+export type EngineApi = CoreEngineApi & Partial<V03EngineApi> & Partial<V04EngineApi> & Partial<V04ValidationApi>;
 
 export type EngineFunctionName = keyof EngineApi;
 export type V03FunctionName = keyof V03EngineApi;
 export type V04FunctionName = keyof V04EngineApi;
+export type V04ValidationName = keyof V04ValidationApi;
 
 /** Phase 2 baseline inventory (required functions). */
 export const ENGINE_FUNCTIONS: readonly (keyof CoreEngineApi)[] = [
@@ -91,6 +92,12 @@ export const V04_FUNCTIONS: readonly V04FunctionName[] = [
   'getFestivalPerformanceReadiness',
   'getScheduleComparison',
   'planToBeDraft',
+];
+
+/** v0.4 validation helpers (V04_CONTRACT §16): checks only, never new results. */
+export const V04_VALIDATION_FUNCTIONS: readonly V04ValidationName[] = [
+  'getDesignEvaluationStaleReasons',
+  'validateV04EvidenceSnapshot',
 ];
 
 /** Thrown by the UI fixture provider when it has no hand-authored value for an input. */

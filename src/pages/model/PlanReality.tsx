@@ -8,7 +8,7 @@
  *     attribute names, BPMN DI coordinates or first/last events.
  * The UI only selects, counts rows and formats engine values.
  */
-import { useMemo, useState } from 'react';
+import { Fragment, useMemo, useState } from 'react';
 import type { Lifecycle } from '../../contracts';
 import type { BpmnComparison } from '../../v03-contracts';
 import type { BpmnObservedTransition, ScheduleComparison, ScheduleComparisonOptions } from '../../v04-contracts';
@@ -18,7 +18,11 @@ import { useStore, useWorkspace } from '../../state/store';
 import type { ParsedBpmnProcess } from '../../lib/bpmn';
 import { downloadCSV } from '../../lib/files';
 import { caseLabel, fmtInstant, fmtNumber, plural } from '../../lib/format';
-import { Badge, Button, Card, EngineGate, Notice, Select, Table, Td, Th, Unavailable, cx } from '../../components/ui';
+import { Badge, Button, Card, EngineGate, Notice, Segmented, Select, Table, Td, Th, Unavailable, cx } from '../../components/ui';
+import { CaseKeyList } from '../../components/cases';
+
+/** A model the observed transitions can be compared with (As-is reference, To-be revision or reference To-be). */
+export interface ComparableModel { id: string; label: string; name: string | null; proc: ParsedBpmnProcess | null; toBe: boolean }
 
 const STATUS_LABEL: Record<BpmnObservedTransition['status'], { label: string; tone: 'green' | 'amber' | 'neutral' | 'violet' }> = {
   allowed: { label: 'allowed by the model', tone: 'green' },
@@ -35,13 +39,26 @@ const REASON_LABEL: Record<NonNullable<BpmnObservedTransition['reason']>, string
   unsupported_structure: 'model structure outside the checked subset',
 };
 
-export function PlanReality({ proc, modelName, onOpenMapping }: { proc: ParsedBpmnProcess | null; modelName: string | null; onOpenMapping: () => void }) {
+export function PlanReality({ models, onOpenMapping }: { models: ComparableModel[]; onOpenMapping: () => void }) {
+  const [pick, setPick] = useState<string | null>(null);
+  const current = models.find((m) => m.id === pick) ?? models[0] ?? null;
   return (
     <div className="space-y-3">
       <Notice tone="neutral">
         Two separate checks: <b>model vs log</b> compares directly observed transitions with the reference model’s direct task relations, and <b>plan vs actual</b> compares planned timestamps you choose with recorded steps. Neither is a conformance fitness score, a violation verdict or an effect estimate.
       </Notice>
-      <ModelVsLog proc={proc} modelName={modelName} onOpenMapping={onOpenMapping} />
+      {models.length > 1 && (
+        <div className="flex flex-wrap items-center gap-2 text-[12.5px] text-slate-600">
+          <span>Compare the log with</span>
+          <Segmented size="sm" value={current?.id ?? ''} onChange={setPick} ariaLabel="Model to compare" options={models.map((m) => ({ id: m.id, label: m.label }))} />
+        </div>
+      )}
+      {current?.toBe && (
+        <Notice tone="info">
+          This is a To-be model. Transitions it does not allow describe how past behaviour differs from the new design; they are not violations and say nothing about the effect of the change.
+        </Notice>
+      )}
+      <ModelVsLog key={current?.id ?? 'none'} proc={current?.proc ?? null} modelName={current?.name ?? null} onOpenMapping={onOpenMapping} />
       <ScheduleCheck />
     </div>
   );
@@ -96,6 +113,7 @@ function ObservedTable({
   onFilter: (f: BpmnObservedTransition['status'] | 'all') => void;
   taskName: (id: string | null) => string;
 }) {
+  const [open, setOpen] = useState<string | null>(null);
   const by = (s: BpmnObservedTransition['status']) => rows.filter((r) => r.status === s);
   const shown = filter === 'all' ? rows : by(filter);
   const sum = (rs: BpmnObservedTransition[]) => rs.reduce((n, r) => n + r.count, 0);
@@ -117,18 +135,30 @@ function ObservedTable({
         <Table className="rounded-none border-0">
           <thead><tr><Th>Observed transition</Th><Th align="right">Times</Th><Th align="right">Cases</Th><Th>Model tasks</Th><Th>Status</Th></tr></thead>
           <tbody>
-            {[...shown].sort((a, b) => b.count - a.count).map((r) => (
-              <tr key={`${r.from}\u0000${r.to}`}>
+            {[...shown].sort((a, b) => b.count - a.count).map((r) => {
+              const key = `${r.from}\u0000${r.to}`;
+              return (
+              <Fragment key={key}>
+              <tr>
                 <Td className="font-medium">{r.from} → {r.to}</Td>
                 <Td align="right">{r.count.toLocaleString('en-US')}</Td>
-                <Td align="right">{r.caseKeys.length}</Td>
+                <Td align="right">
+                  <button type="button" aria-expanded={open === key} className="font-medium text-brand-700 hover:underline" onClick={() => setOpen(open === key ? null : key)} title="Show the evidence cases">
+                    {r.caseKeys.length}
+                  </button>
+                </Td>
                 <Td className="text-xs text-slate-600">{taskName(r.fromTaskId)} → {taskName(r.toTaskId)}</Td>
                 <Td>
                   <Badge tone={STATUS_LABEL[r.status].tone}>{STATUS_LABEL[r.status].label}</Badge>
                   {r.reason && <div className="mt-0.5 text-[11px] text-slate-500">{REASON_LABEL[r.reason]}</div>}
                 </Td>
               </tr>
-            ))}
+              {open === key && (
+                <tr><td colSpan={5} className="bg-slate-50/60 px-4 py-2"><CaseKeyList caseKeys={r.caseKeys} /></td></tr>
+              )}
+              </Fragment>
+              );
+            })}
           </tbody>
         </Table>
       </div>
@@ -254,8 +284,8 @@ function ScheduleCheck() {
           <div className="flex flex-wrap items-center gap-2">
             <Button size="sm" variant="ghost" icon="plus" onClick={() => add()}>Add comparison</Button>
             {festivalPreset && !rows.some((r) => r.plannedAttribute === 'scheduled_start' && r.actualActivity === 'Performance Start') && (
-              <Button size="sm" variant="ghost" onClick={() => add({ plannedAttribute: 'scheduled_start', actualActivity: 'Performance Start', actualLifecycle: 'start' })}>
-                Add: scheduled_start vs Performance Start (start)
+              <Button size="sm" variant="ghost" onClick={() => add({ plannedAttribute: 'scheduled_start', actualActivity: 'Performance Start', actualLifecycle: 'complete_or_point' })}>
+                Add: scheduled_start vs Performance Start (recorded event)
               </Button>
             )}
             <Button size="sm" variant="primary" className="ml-auto" disabled={!valid || !available} onClick={run}>Compare</Button>

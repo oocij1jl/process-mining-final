@@ -1,9 +1,10 @@
+import { useState } from 'react';
 import type { EngineResult } from '../adapters/engineAdapter';
 import { UI_FIXTURE_CSV } from '../adapters/fixtures/uiFixture';
 import { useAnalysis, type Analysis } from '../state/analysis';
 import { useStore, useWorkspace } from '../state/store';
 import type { AppState, PageId, ProcessWorkspace } from '../state/types';
-import { downloadCSV, downloadJSON, downloadText } from '../lib/files';
+import { downloadCSV, downloadJSON, downloadText, slug } from '../lib/files';
 import { VIEWER_TIMEZONE, processLabel } from '../lib/format';
 import { RequireData } from '../components/layout';
 import { Badge, Button, Card, KeyValue, Notice, PageHeader } from '../components/ui';
@@ -106,6 +107,7 @@ export function ExportPage({ navigate }: { navigate: (p: PageId) => void }) {
   const a = useAnalysis();
   const ws = useWorkspace();
   const d = state.dataset;
+  const [v04Check, setV04Check] = useState<{ valid: boolean; issues: string[] } | null>(null);
   const base = `processpilot-${d?.id ?? 'none'}-${state.view.processKey ?? 'none'}`;
   const scopeCols = () => ({ dataset_id: d?.id, process: state.view.processKey, filter: a.scope?.analysisFilterFingerprint, provider: a.provider });
   // Appended (not prefixed) so the leading scope columns keep their order.
@@ -227,7 +229,22 @@ export function ExportPage({ navigate }: { navigate: (p: PageId) => void }) {
         )}
         <div className="grid gap-4 lg:grid-cols-2">
           <Card title="Full evidence bundle (JSON)" subtitle="Everything in one file: data source, column mapping, case scope, data check, metric definitions, all results, targets, designs, scenarios and plans.">
-            <Button variant="primary" onClick={async () => downloadJSON(`${base}-evidence.json`, { ...buildEvidence(a, state, ws), v04: await buildV04Evidence(a, state, ws) })}>Download evidence JSON</Button>
+            <Button
+              variant="primary"
+              onClick={async () => {
+                const v04 = await buildV04Evidence(a, state, ws);
+                // Engine consistency check of the v0.4 payload (V04 §16); it never edits the snapshot.
+                setV04Check(v04 && typeof a.api.validateV04EvidenceSnapshot === 'function' ? a.api.validateV04EvidenceSnapshot(v04) : null);
+                downloadJSON(`${base}-evidence.json`, { ...buildEvidence(a, state, ws), v04 });
+              }}
+            >
+              Download evidence JSON
+            </Button>
+            {v04Check && (
+              <Notice tone={v04Check.valid ? 'success' : 'warning'} className="mt-2" title={v04Check.valid ? 'v0.4 payload passed the engine consistency check' : 'The engine consistency check reported issues'}>
+                {v04Check.valid ? 'Sections, scope, statuses and recorded checks are consistent.' : v04Check.issues.slice(0, 6).join(' · ')}
+              </Notice>
+            )}
             <p className="mt-2 text-xs text-slate-500">Analyses that are not available for this data are recorded with their status instead of values. The <code>v04</code> section adds the case filter, display thresholds, performance statistics, daily scenarios, readiness, BPMN source hashes, To-be drafts and design evaluations; each part says whether it was computed, not computed, not provided by the engine, or unavailable.</p>
           </Card>
           <Card title="Tables (CSV)" subtitle="Open in a spreadsheet. Each row records which data, process and case scope it comes from.">
@@ -262,9 +279,14 @@ export function ExportPage({ navigate }: { navigate: (p: PageId) => void }) {
             <Card title="Models">
               {Object.keys(state.bpmnDocs).length ? (
                 <div className="flex flex-wrap gap-2">
-                  {Object.entries(state.bpmnDocs).map(([name, xml]) => (
-                    <Button key={name} size="sm" icon="download" onClick={() => downloadText(name.endsWith('.bpmn') ? name : `${name}.bpmn`, xml, 'application/xml')}>{name}</Button>
-                  ))}
+                  {Object.entries(state.bpmnDocs).map(([name, xml]) => {
+                    // To-be revisions are stored under an internal key (tobe:<model>:r<n>); show and save
+                    // them by revision, never with characters a file name cannot hold.
+                    const rev = Object.values(state.workspaces).flatMap((w) => w.bpmnRevisions ?? []).find((r) => r.docName === name);
+                    const label = rev ? `To-be r${rev.revision} · ${rev.scope.processKey}` : name;
+                    const file = rev ? `${slug(`to-be-${rev.scope.processKey}-${rev.modelId}`)}-r${rev.revision}.bpmn` : name.endsWith('.bpmn') ? name : `${slug(name)}.bpmn`;
+                    return <Button key={name} size="sm" icon="download" title={name} onClick={() => downloadText(file, xml, 'application/xml')}>{label}</Button>;
+                  })}
                 </div>
               ) : (
                 <p className="text-[13px] text-slate-500">No BPMN model is loaded. Open Model to load or create one.</p>

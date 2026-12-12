@@ -6,9 +6,13 @@
  * the whole scope (never from a display filter).
  */
 import type { GapSummary } from '../../contracts';
-import type { DurationStatistics, PerformanceInterpretation, PerformanceMeasurement } from '../../v04-contracts';
+import type { DurationStatistics, PerformanceInterpretation, PerformanceMeasurement, PerformanceStatistic } from '../../v04-contracts';
 
 export type PerfStat = 'meanMin' | 'medianMin' | 'p95Min' | 'maxMin';
+
+/** Contract statistic ↔ DurationStatistics field. */
+export const STAT_KEY: Record<PerformanceStatistic, PerfStat> = { mean: 'meanMin', median: 'medianMin', p95: 'p95Min', max: 'maxMin' };
+export const STAT_OF_KEY: Record<PerfStat, PerformanceStatistic> = { meanMin: 'mean', medianMin: 'median', p95Min: 'p95', maxMin: 'max' };
 
 export const STAT_LABEL: Record<PerfStat, string> = {
   meanMin: 'Mean',

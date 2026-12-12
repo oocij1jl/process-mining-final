@@ -4,7 +4,7 @@
  * current ones; no boolean is persisted.
  */
 import type { GateInput } from '../contracts';
-import type { DesignEvaluationBinding, DesignEvaluationSnapshot, DesignRevisionIdentity, EvaluationStaleReason, BpmnSourceIdentity } from '../v04-contracts';
+import type { DesignEvaluationBinding, DesignEvaluationSnapshot, DesignRevisionIdentity, EvaluationStaleReason, BpmnSourceIdentity, V04ValidationApi } from '../v04-contracts';
 import type { AnalysisScope } from '../contracts';
 import { canonicalJson, sha256Hex } from './hash';
 
@@ -56,3 +56,24 @@ export const STALE_TEXT: Record<EvaluationStaleReason, string> = {
   inputs_changed: 'The queue inputs (arrivals or service times) are different now.',
   engine_changed: 'A different engine build computed it.',
 };
+
+/**
+ * Stale reasons through the engine's getDesignEvaluationStaleReasons (V04 §16) when the provider
+ * exports it; otherwise the same comparison locally. The stored snapshot is never modified.
+ */
+export function staleReasonsVia(
+  api: Partial<V04ValidationApi>,
+  s: DesignEvaluationSnapshot,
+  now: CurrentEvaluationContext,
+): EvaluationStaleReason[] {
+  if (typeof api.getDesignEvaluationStaleReasons === 'function' && now.scope && now.design) {
+    const binding: DesignEvaluationBinding = { ...s.binding, scope: now.scope, provider: now.provider as DesignEvaluationBinding['provider'], design: now.design, bpmn: now.bpmn };
+    return api.getDesignEvaluationStaleReasons(s, {
+      binding,
+      inputFingerprint: now.inputFingerprint ?? s.inputFingerprint,
+      parameterFingerprint: now.parameterFingerprint ?? s.parameterFingerprint,
+      engineVersion: now.engineVersion,
+    });
+  }
+  return evaluationStaleReasons(s, now);
+}
