@@ -17,6 +17,7 @@
 import * as engine from '../engine';
 import { EngineNotImplementedError } from '../engine';
 import type { V03EngineApi } from '../v03-contracts';
+import type { V04EngineApi } from '../v04-contracts';
 
 type CoreEngineApi = Pick<
   typeof engine,
@@ -34,10 +35,16 @@ type CoreEngineApi = Pick<
   | 'simulateGateQueue'
 >;
 
-export type EngineApi = CoreEngineApi & Partial<V03EngineApi>;
+/**
+ * v0.4 (V04_CONTRACT §2.2): the six V04 functions are typed contracts only.
+ * They become capabilities when the engine exports them; until then
+ * `callEngine` keeps returning `not_implemented`. No stub or cast advertises them.
+ */
+export type EngineApi = CoreEngineApi & Partial<V03EngineApi> & Partial<V04EngineApi>;
 
 export type EngineFunctionName = keyof EngineApi;
 export type V03FunctionName = keyof V03EngineApi;
+export type V04FunctionName = keyof V04EngineApi;
 
 /** Phase 2 baseline inventory (required functions). */
 export const ENGINE_FUNCTIONS: readonly (keyof CoreEngineApi)[] = [
@@ -73,6 +80,17 @@ export const V03_FUNCTIONS: readonly V03FunctionName[] = [
   'getAudienceDays',
   'compareAudienceGates',
   'getBpmnComparison',
+  'advanceReplayCursor',
+];
+
+/** v0.4 optional capabilities, in contract order (V04_CONTRACT §2.2). */
+export const V04_FUNCTIONS: readonly V04FunctionName[] = [
+  'getPerformanceInterpretation',
+  'selectCaseScope',
+  'getCaseAttributeCatalog',
+  'getFestivalPerformanceReadiness',
+  'getScheduleComparison',
+  'planToBeDraft',
 ];
 
 /** Thrown by the UI fixture provider when it has no hand-authored value for an input. */
@@ -102,6 +120,15 @@ export type ProviderKind = 'engine' | 'ui_fixture';
  * TypeScript checks each named export against `V03EngineApi`.
  */
 export const realEngine: EngineApi = { ...engine };
+
+/** Waiting-for-integration copy shown wherever a v0.4 capability is absent from the build. */
+export const V04_PENDING_MESSAGE =
+  'This v0.4 analysis is defined in the shared contract but the engine build does not provide it yet. Nothing is estimated in its place.';
+
+/** True when every listed capability is exported by the provider. */
+export function hasAll(api: EngineApi, fns: readonly EngineFunctionName[]): boolean {
+  return fns.every((fn) => hasCapability(api, fn));
+}
 
 type Fn<K extends EngineFunctionName> = NonNullable<EngineApi[K]>;
 type Impl<K extends EngineFunctionName> = Fn<K> extends (...args: infer A) => infer R ? (...args: A) => R : never;

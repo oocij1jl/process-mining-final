@@ -9,8 +9,9 @@ import { RequireData } from '../components/layout';
 import { Badge, Button, Card, KeyValue, Notice, PageHeader } from '../components/ui';
 import { planExport } from './ImplementationPage';
 import { WorkspaceHistory } from '../components/WorkspaceHistory';
+import { APP_VERSION } from '../lib/version';
+import { buildV04Evidence } from '../lib/evidenceV04';
 
-const APP_VERSION = '0.3.0-ui';
 
 function section<T>(r: EngineResult<T> | null) {
   if (!r) return { status: 'not_computed' };
@@ -151,7 +152,49 @@ export function ExportPage({ navigate }: { navigate: (p: PageId) => void }) {
     {
       label: 'Findings',
       disabled: a.findings?.status !== 'ok',
-      run: () => a.findings?.status === 'ok' && downloadCSV(`${base}-findings.csv`, a.findings.data.map((f) => ({ ...scopeCols(), finding_id: f.id, metric_id: f.metricId, value: f.value, unit: f.unit, n: f.n, eligible: f.eligible ?? '', support: f.support ?? '', edge: f.edge ? `${f.edge.from} > ${f.edge.to}` : '', text: f.text, proposal: f.proposal, case_keys: f.caseKeys, ...filterCols() }))),
+      run: () => a.findings?.status === 'ok' && downloadCSV(`${base}-findings.csv`, a.findings.data.map((f) => ({ ...scopeCols(), finding_id: f.id, metric_id: f.metricId, value: f.value, unit: f.unit, n: f.n, eligible: f.eligible ?? '', support: f.support ?? '', edge: f.edge ? `${f.edge.from} > ${f.edge.to}` : '', text: f.text, proposal: f.proposal, case_keys: f.caseKeys, ...filterCols(), rule: f.rule ?? '', definition: f.definition ?? '', evidence_kind: f.evidenceKind ?? '', target_direction: f.target?.direction ?? '', target_value: f.target?.value ?? '', target_unit: f.target?.unit ?? '' }))),
+    },
+    {
+      label: 'Performance statistics (v0.4)',
+      disabled: a.performanceInterpretation?.status !== 'ok',
+      run: () => {
+        if (a.performanceInterpretation?.status !== 'ok') return;
+        const pi = a.performanceInterpretation.data;
+        const rank = new Map(Object.values(pi.rankings).flatMap((ids) => ids.map((id, i) => [id, i + 1] as const)));
+        downloadCSV(`${base}-performance-statistics.csv`, pi.measurements.map((m) => ({
+          ...scopeCols(), metric_type: m.metricType, from: m.from, to: m.to ?? '', meaning: m.meaning, definition: m.definition, unit: m.statistics.unit,
+          n: m.statistics.n, distinct_cases: m.statistics.distinctCaseCount, mean_min: m.statistics.meanMin ?? 'N/A', median_min: m.statistics.medianMin ?? 'N/A', p95_min: m.statistics.p95Min ?? 'N/A', max_min: m.statistics.maxMin ?? 'N/A',
+          support: m.support, eligible: m.coverage.eligible, measured: m.coverage.measured, overlaps: m.coverage.overlapCount, missing: m.coverage.missingCount,
+          investigation_eligible: m.investigation.eligible, investigation_reason: m.investigation.reason, rank_in_metric_type: rank.get(m.id) ?? '', domain: pi.domain.kind, rule_version: pi.ruleVersion, case_keys: m.caseKeys, ...filterCols(),
+        })));
+      },
+    },
+    {
+      label: 'Scenario days (modeled)',
+      disabled: !ws?.scenarios.some((x) => x.audience),
+      run: () => ws && downloadCSV(`${base}-scenario-days.csv`, ws.scenarios.flatMap((x) => (x.audience ? [x.audience] : [])).map((sn) => ({
+        dataset_id: sn.scope.datasetId, process: sn.scope.processKey, filter: sn.scope.analysisFilterFingerprint, provider: sn.provider, snapshot_id: sn.id, revision: sn.revision, created_at: new Date(sn.createdAt).toISOString(),
+        day: sn.options.day?.date ?? 'all selected cases', time_zone: sn.timeZone, service: sn.options.service.mode === 'observed' ? `observed ${sn.options.service.serviceActivity}` : `assumed ${sn.options.service.serviceSec} s`,
+        baseline_gates: sn.options.baselineGates, candidate_gates: sn.options.candidateGates, assumption: 'one qualified worker per gate', inputs: sn.result.selection.inputs.length, excluded: sn.result.selection.exclusions.length,
+        observed_mean_wait_min: sn.result.observedWait.meanWaitMin ?? 'N/A', observed_n: sn.result.observedWait.n,
+        modeled_baseline_mean_wait_min: sn.result.comparison?.baseline.meanWaitMin ?? 'N/A', modeled_candidate_mean_wait_min: sn.result.comparison?.candidate.meanWaitMin ?? 'N/A',
+        modeled_baseline_p95_min: sn.result.comparison?.baseline.p95WaitMin ?? 'N/A', modeled_candidate_p95_min: sn.result.comparison?.candidate.p95WaitMin ?? 'N/A', input_fingerprint: sn.inputFingerprint,
+      }))),
+    },
+    {
+      label: 'Design evaluations',
+      disabled: !ws?.evaluationSnapshots?.length,
+      run: () => ws && downloadCSV(`${base}-design-evaluations.csv`, (ws.evaluationSnapshots ?? []).map((e) => ({
+        dataset_id: e.binding.scope.datasetId, process: e.binding.scope.processKey, filter: e.binding.scope.analysisFilterFingerprint, provider: e.binding.provider,
+        evaluation_id: e.id, binding_revision: e.binding.revision, design_id: e.binding.design.designId, design_revision: e.binding.design.revision, design_hash: e.binding.design.contentHash,
+        bpmn: e.binding.bpmn ? `${e.binding.bpmn.docRef}@${e.binding.bpmn.xmlHash}` : '', model: e.binding.model.kind,
+        baseline_servers: e.result.kind === 'proposal_only' ? '' : e.result.kind === 'festival_gate' ? e.result.result.comparison?.baseline.serverCount ?? '' : e.result.result.baseline.serverCount,
+        candidate_servers: e.result.kind === 'proposal_only' ? '' : e.result.kind === 'festival_gate' ? e.result.result.comparison?.candidate.serverCount ?? '' : e.result.result.candidate.serverCount,
+        modeled_baseline_mean_wait_min: e.result.kind === 'proposal_only' ? 'N/A' : e.result.kind === 'festival_gate' ? e.result.result.comparison?.baseline.meanWaitMin ?? 'N/A' : e.result.result.baseline.meanWaitMin,
+        modeled_candidate_mean_wait_min: e.result.kind === 'proposal_only' ? 'N/A' : e.result.kind === 'festival_gate' ? e.result.result.comparison?.candidate.meanWaitMin ?? 'N/A' : e.result.result.candidate.meanWaitMin,
+        assumptions: e.binding.assumptions.join(' | '), target: e.binding.target ? `${e.binding.target.metricId} ${e.binding.target.direction} ${e.binding.target.value} ${e.binding.target.unit}` : '',
+        input_fingerprint: e.inputFingerprint ?? '', parameter_fingerprint: e.parameterFingerprint, engine_version: e.engineVersion, created_at: new Date(e.createdAt).toISOString(),
+      }))),
     },
     {
       label: 'Validation issues',
@@ -184,8 +227,8 @@ export function ExportPage({ navigate }: { navigate: (p: PageId) => void }) {
         )}
         <div className="grid gap-4 lg:grid-cols-2">
           <Card title="Full evidence bundle (JSON)" subtitle="Everything in one file: data source, column mapping, case scope, data check, metric definitions, all results, targets, designs, scenarios and plans.">
-            <Button variant="primary" onClick={() => downloadJSON(`${base}-evidence.json`, buildEvidence(a, state, ws))}>Download evidence JSON</Button>
-            <p className="mt-2 text-xs text-slate-500">Analyses that are not available for this data are recorded with their status instead of values.</p>
+            <Button variant="primary" onClick={async () => downloadJSON(`${base}-evidence.json`, { ...buildEvidence(a, state, ws), v04: await buildV04Evidence(a, state, ws) })}>Download evidence JSON</Button>
+            <p className="mt-2 text-xs text-slate-500">Analyses that are not available for this data are recorded with their status instead of values. The <code>v04</code> section adds the case filter, display thresholds, performance statistics, daily scenarios, readiness, BPMN source hashes, To-be drafts and design evaluations; each part says whether it was computed, not computed, not provided by the engine, or unavailable.</p>
           </Card>
           <Card title="Tables (CSV)" subtitle="Open in a spreadsheet. Each row records which data, process and case scope it comes from.">
             <div className="flex flex-wrap gap-2">

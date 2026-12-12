@@ -22,13 +22,18 @@ export function providerFor(dataset: Pick<DatasetState, 'sourceKind'> | null): P
 }
 
 /** Only fields that change which cases are analysed. */
-export type AnalysisFilter = Pick<ViewState, 'processKey' | 'dateFrom' | 'dateTo'>;
+export type AnalysisFilter = Pick<ViewState, 'processKey' | 'dateFrom' | 'dateTo' | 'caseFilterKey'>;
 
+/**
+ * Legacy filters keep their pre-v0.4 fingerprint (and saved workspaces). A v0.4 whole-case
+ * clause adds the engine's canonical filterKey (V04_CONTRACT §5.1), giving a separate workspace.
+ */
 export function filterFingerprint(f: AnalysisFilter): string {
-  return fingerprint(JSON.stringify([f.processKey, f.dateFrom || null, f.dateTo || null]));
+  const legacy = fingerprint(JSON.stringify([f.processKey, f.dateFrom || null, f.dateTo || null]));
+  return f.caseFilterKey ? fingerprint(JSON.stringify(['v04-scope-1', legacy, f.caseFilterKey])) : legacy;
 }
 
-export function scopeOf(dataset: DatasetState | null, f: AnalysisFilter): AnalysisScope | null {
+export function scopeOf(dataset: DatasetState | null, f: Pick<AnalysisFilter, 'processKey' | 'dateFrom' | 'dateTo'> & { caseFilterKey?: string | null }): AnalysisScope | null {
   if (!dataset || !f.processKey) return null;
   return { datasetId: dataset.id, processKey: f.processKey, analysisFilterFingerprint: filterFingerprint(f) };
 }

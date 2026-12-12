@@ -21,6 +21,8 @@ import type {
 import { fingerprint } from '../lib/files';
 import { DEFAULT_SERVICE_ACTIVITY } from '../festival/adapter';
 import { providerFor, scopeOf, workspaceKey } from './scope';
+import { designCanonical } from '../lib/hash';
+import type { DesignEvaluationSnapshot, ToBeDraftProposal } from '../v04-contracts';
 
 /** v2: workspaces keyed by dataset + provider + process + analysis filter. */
 const STORAGE_KEY = 'processpilot.workspaces.v2';
@@ -87,7 +89,7 @@ export function metaFor(dataset: DatasetState, view: ViewState): WorkspaceMeta |
     provider: providerFor(dataset),
     sourceName: dataset.sourceName,
     sourceKind: dataset.sourceKind,
-    filter: { dateFrom: view.dateFrom, dateTo: view.dateTo },
+    filter: { dateFrom: view.dateFrom, dateTo: view.dateTo, ...(view.caseFilterKey ? { caseFilterKey: view.caseFilterKey } : {}) },
     createdAt: Date.now(),
   };
 }
@@ -157,6 +159,8 @@ export type Action =
   | { type: 'ADD_BPMN_REVISION'; revision: BpmnRevisionRef; xml: string }
   | { type: 'SET_BPMN_OVERRIDES'; overrides: BpmnMappingOverride[] }
   | { type: 'SET_COMPLETION'; activities: string[] }
+  | { type: 'UPSERT_TOBE_DRAFT'; proposal: ToBeDraftProposal }
+  | { type: 'ADD_EVALUATION_SNAPSHOT'; snapshot: DesignEvaluationSnapshot }
   | { type: 'TOAST'; tone: Toast['tone']; message: string }
   | { type: 'DISMISS_TOAST'; id: number };
 
@@ -208,6 +212,11 @@ export function reducer(state: AppState, action: Action): AppState {
       const view = { ...state.view, ...action.view };
       if (action.view.processKey !== undefined && action.view.processKey !== state.view.processKey) {
         view.selectedCaseKey = null;
+        // v0.4 case clauses (variants, case IDs, attribute values) belong to one process.
+        if (action.view.caseFilter === undefined) {
+          view.caseFilter = null;
+          view.caseFilterKey = null;
+        }
       }
       return { ...state, view };
     }
@@ -228,13 +237,15 @@ export function reducer(state: AppState, action: Action): AppState {
       }));
     case 'UPSERT_DESIGN':
       return updateWorkspace(state, (ws) => {
-        const exists = ws.designs.some((d) => d.id === action.design.id);
+        const prev = ws.designs.find((d) => d.id === action.design.id);
+        // v0.4: the design revision increases only when its content changes (legacy records read as 0).
+        const baseRev = prev?.revision ?? 0;
+        const contentChanged = !prev || designCanonical(prev) !== designCanonical(action.design);
+        const design = { ...action.design, revision: prev ? (contentChanged ? baseRev + 1 : baseRev) : action.design.revision ?? 1 };
         return {
           ...ws,
-          designs: exists
-            ? ws.designs.map((d) => (d.id === action.design.id ? action.design : d))
-            : [...ws.designs, action.design],
-          activeDesignId: action.design.id,
+          designs: prev ? ws.designs.map((d) => (d.id === design.id ? design : d)) : [...ws.designs, design],
+          activeDesignId: design.id,
         };
       });
     case 'DELETE_DESIGN':
@@ -319,6 +330,14 @@ export function reducer(state: AppState, action: Action): AppState {
       return updateWorkspace(state, (ws) => ({ ...ws, bpmnOverrides: action.overrides }));
     case 'SET_COMPLETION':
       return updateWorkspace(state, (ws) => ({ ...ws, completionActivities: action.activities }));
+    case 'UPSERT_TOBE_DRAFT':
+      return updateWorkspace(state, (ws) => {
+        const list = ws.toBeDrafts ?? [];
+        const exists = list.some((p) => p.id === action.proposal.id);
+        return { ...ws, toBeDrafts: exists ? list.map((p) => (p.id === action.proposal.id ? action.proposal : p)) : [...list, action.proposal] };
+      });
+    case 'ADD_EVALUATION_SNAPSHOT':
+      return updateWorkspace(state, (ws) => ({ ...ws, evaluationSnapshots: [...(ws.evaluationSnapshots ?? []), action.snapshot] }));
     case 'TOAST':
       return {
         ...state,
@@ -411,14 +430,14 @@ export function useStore() {
 export function useWorkspace(): ProcessWorkspace | null {
   const { state } = useStore();
   const { dataset, view } = state;
-  const { processKey, dateFrom, dateTo } = view;
+  const { processKey, dateFrom, dateTo, caseFilterKey } = view;
   const key = currentWorkspaceKey(dataset, view);
   const stored = key ? state.workspaces[key] : undefined;
   const empty = useMemo(() => {
     if (!dataset || !key) return null;
-    const meta = metaFor(dataset, { ...initialView, processKey, dateFrom, dateTo });
+    const meta = metaFor(dataset, { ...initialView, processKey, dateFrom, dateTo, caseFilterKey });
     return meta ? emptyWorkspace(dataset, meta) : null;
-  }, [dataset, key, processKey, dateFrom, dateTo]);
+  }, [dataset, key, processKey, dateFrom, dateTo, caseFilterKey]);
   return stored ?? empty;
 }
 

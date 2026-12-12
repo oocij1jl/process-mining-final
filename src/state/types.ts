@@ -16,6 +16,13 @@ import type {
   QueueExclusionReason,
 } from '../v03-contracts';
 import type { FestivalManifest, FestivalSettings } from '../festival/adapter';
+import type {
+  DesignEvaluationSnapshot,
+  ToBeDraftAcceptance,
+  ToBeDraftProposal,
+  WholeCaseFilter,
+  AudienceGateSnapshot,
+} from '../v04-contracts';
 
 export type PageId =
   | 'overview'
@@ -100,6 +107,19 @@ export interface ViewState {
   /** v0.3 UI-only: current Analysis mode and a pending focus request. */
   analysisMode?: AnalysisMode;
   analysisFocus?: AnalysisFocus | null;
+  /**
+   * v0.4 whole-case filter clauses (attributes, variants, case IDs) applied by the engine's
+   * selectCaseScope on top of the legacy date filter. Absent = no v0.4 clause. Never persisted.
+   */
+  caseFilter?: WholeCaseFilter | null;
+  /** Canonical filterKey returned by selectCaseScope for `caseFilter` (part of the analysis scope). */
+  caseFilterKey?: string | null;
+  /** UI-only: tab to open when the Model page is shown next (e.g. Design → "Generate To-be draft"). */
+  modelTab?: 'draft' | null;
+  /** Display-only process map thresholds (exported as ActivityDisplayFilter; never change analysis results). */
+  displayFilter?: { minActivityCount: number; minEdgeCount: number };
+  /** Festival readiness: which equipment deadline the user chose (null = not computed yet). */
+  readinessDeadline?: 'required_ready_at' | 'linked_stage_setup_start' | null;
 }
 
 export type DesignStatus = 'draft' | 'ready' | 'approved' | 'rejected';
@@ -132,6 +152,11 @@ export interface DesignRecord {
   affectedResources?: string[];
   /** quantitative: evaluated by a supported model (queue simulation); qualitative: user assessment only. */
   evaluation?: 'quantitative' | 'qualitative';
+  /* v0.4 additive fields (V04_CONTRACT §10.3). Absent = legacy revision 0. */
+  /** Increases whenever the design content (see lib/hash designContent) changes. */
+  revision?: number;
+  /** Proposal id of the To-be draft generated for this design, if any. */
+  toBeDraftId?: string | null;
 }
 
 export interface ScenarioParams {
@@ -156,6 +181,13 @@ export interface ScenarioRecord {
   candidate: QueueResult;
   createdAt: number;
   provider: ProviderKind;
+  /** v0.4: scenario-local analysis day (YYYY-MM-DD in `timeZone`); null/absent = all selected cases. Never the global filter. */
+  day?: string | null;
+  timeZone?: string | null;
+  /** v0.4: the compareAudienceGates snapshot this record was built from. */
+  audience?: AudienceGateSnapshot;
+  /** v0.4: DesignEvaluationSnapshot id when a design was linked. */
+  evaluationId?: string;
 }
 
 export type TaskStatus = 'not_started' | 'in_progress' | 'blocked' | 'done';
@@ -237,6 +269,7 @@ export interface GenericScenarioRecord {
   exclusions: { caseKey: string; reason: QueueExclusionReason }[];
   comparison: QueueComparison;
   createdAt: number;
+  evaluationId?: string;
 }
 
 /** v0.3 automation candidate: user assessment + engine score/benefit snapshots for one activity. */
@@ -284,6 +317,13 @@ export interface BpmnRevisionRef {
   scope: AnalysisScope;
   createdAt: number;
   note: string;
+  /* v0.4 additive fields. */
+  /** Revision this one was derived from (null for a first copy). */
+  parentRevision?: number | null;
+  /** Present when the revision was created by accepting a To-be draft preview. */
+  draftAcceptance?: ToBeDraftAcceptance;
+  /** Lowercase SHA-256 of this revision's exact XML, so a re-imported or rebuilt file can be verified. */
+  xmlHash?: string;
 }
 
 /** Describes which scope a workspace belongs to (for the read-only history view). */
@@ -292,7 +332,7 @@ export interface WorkspaceMeta {
   provider: ProviderKind;
   sourceName: string;
   sourceKind: SourceKind;
-  filter: { dateFrom: string; dateTo: string };
+  filter: { dateFrom: string; dateTo: string; caseFilterKey?: string | null };
   /** Records migrated from the pre-1.1 storage format (keyed without filter/provider). */
   legacy?: boolean;
   createdAt: number;
@@ -319,6 +359,11 @@ export interface ProcessWorkspace {
   bpmnOverrides?: BpmnMappingOverride[];
   /** Exact activity labels defining a recorded completion (generic throughput). */
   completionActivities?: string[];
+  /* v0.4 additive state. */
+  /** Planner proposals saved when the user previews or accepts them (never transient ones). */
+  toBeDrafts?: ToBeDraftProposal[];
+  /** Evaluation bindings (design ↔ model ↔ scenario inputs) and their result snapshots. */
+  evaluationSnapshots?: DesignEvaluationSnapshot[];
 }
 
 export interface Toast {

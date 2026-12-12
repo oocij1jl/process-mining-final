@@ -28,6 +28,7 @@ import type {
   Variant,
 } from '../contracts';
 import type { ActivityEvidenceAnalysis, XesImportResult } from '../v03-contracts';
+import type { CaseScopeSelection, PerformanceDomain, PerformanceInterpretation } from '../v04-contracts';
 import { blocked, callEngine, chain, realEngine, type EngineApi, type EngineResult } from '../adapters/engineAdapter';
 import { uiFixtureEngine } from '../adapters/fixtures/uiFixture';
 import { DEFAULT_FESTIVAL_SETTINGS, festivalKpiConfig, festivalRework } from '../festival/adapter';
@@ -65,6 +66,20 @@ export interface Analysis {
   kpiContextFor: (processKey: string, traces: readonly Trace[]) => KPIContext;
   /** Festival rework vocabulary passed to getFindings (explicit recheck and repeated activities); undefined for generic logs. */
   rework: FindingAnalysis['rework'];
+  /** Cases after the legacy date filter only (input of the v0.4 whole-case filter). */
+  legacySelectedTraces: Trace[];
+  /** v0.4 selectCaseScope result when the view has whole-case clauses; null otherwise. */
+  caseScope: EngineResult<CaseScopeSelection> | null;
+  /** Explicit performance domain passed to getPerformanceInterpretation (never inferred from names). */
+  performanceDomain: PerformanceDomain | null;
+  /** v0.4 shared performance interpretation (not_implemented until the engine exports it). */
+  performanceInterpretation: EngineResult<PerformanceInterpretation> | null;
+}
+
+/** Festival Stage only when the dataset explicitly enables Festival adapters and the stage process is selected. */
+export function performanceDomainFor(dataset: Pick<DatasetState, 'festival'> | null, processKey: string | null): PerformanceDomain | null {
+  if (!dataset || !processKey) return null;
+  return dataset.festival && processKey === 'stage' ? { kind: 'festival_stage' } : { kind: 'generic' };
 }
 
 /**
@@ -120,7 +135,7 @@ export function AnalysisProvider({ children }: { children: ReactNode }) {
   const { state } = useStore();
   const { dataset } = state;
   // Analysis inputs only. selectedCaseKey and other UI state are intentionally excluded.
-  const { processKey, dateFrom, dateTo, throughputBucketMin } = state.view;
+  const { processKey, dateFrom, dateTo, throughputBucketMin, caseFilter, caseFilterKey } = state.view;
   const workspace = useWorkspace();
   const provider = providerFor(dataset);
   const api = provider === 'ui_fixture' ? uiFixtureEngine : realEngine;
@@ -156,7 +171,7 @@ export function AnalysisProvider({ children }: { children: ReactNode }) {
     [allTraces, processKey],
   );
 
-  const selectedTraces = useMemo(() => {
+  const legacySelectedTraces = useMemo(() => {
     const from = localToMs(dateFrom);
     const to = localToMs(dateTo);
     if (from === null && to === null) return processTraces;
@@ -167,9 +182,23 @@ export function AnalysisProvider({ children }: { children: ReactNode }) {
     });
   }, [processTraces, dateFrom, dateTo]);
 
-  const scope = useMemo(() => scopeOf(dataset, { processKey, dateFrom, dateTo }), [dataset, processKey, dateFrom, dateTo]);
+  // v0.4 whole-case clauses are applied only by the engine (selectCaseScope); never re-implemented here.
+  const caseScope = useMemo<EngineResult<CaseScopeSelection> | null>(
+    () => (caseFilter && processKey ? callEngine(api, 'selectCaseScope', legacySelectedTraces, caseFilter) : null),
+    [api, caseFilter, processKey, legacySelectedTraces],
+  );
+  const caseScopeOk = !caseScope || (caseScope.status === 'ok' && caseScope.data.filterKey === caseFilterKey);
+  const selectedTraces = useMemo<Trace[]>(
+    () => (caseScope ? (caseScope.status === 'ok' ? [...caseScope.data.traces] : EMPTY_TRACES) : legacySelectedTraces),
+    [caseScope, legacySelectedTraces],
+  );
 
-  const ready = traces?.status === 'ok' && !!scope;
+  const scope = useMemo(
+    () => scopeOf(dataset, { processKey, dateFrom, dateTo, caseFilterKey: caseFilter ? caseFilterKey : null }),
+    [dataset, processKey, dateFrom, dateTo, caseFilter, caseFilterKey],
+  );
+
+  const ready = traces?.status === 'ok' && !!scope && caseScopeOk;
 
   // Discovery results depend only on the selected cases.
   const discovery = useMemo(() => {
@@ -222,6 +251,13 @@ export function AnalysisProvider({ children }: { children: ReactNode }) {
 
   const targets = workspace?.targets;
 
+  const performanceDomain = useMemo(() => performanceDomainFor(dataset, processKey), [dataset, processKey]);
+  // V04 §3: one shared interpretation per scope, consumed by Findings, Summary, Map, Inspector and Export.
+  const performanceInterpretation = useMemo<EngineResult<PerformanceInterpretation> | null>(() => {
+    if (!ready || !scope || !performanceDomain) return null;
+    return callEngine(api, 'getPerformanceInterpretation', selectedTraces, { scope, domain: performanceDomain });
+  }, [api, ready, scope, performanceDomain, selectedTraces]);
+
   const findings = useMemo<EngineResult<Finding[]> | null>(() => {
     if (!discovery || !kpis || !scope) return null;
     const { dfg, performance, resources } = discovery;
@@ -239,10 +275,12 @@ export function AnalysisProvider({ children }: { children: ReactNode }) {
         resources: (resources as { data: ResourceAnalysis }).data,
         metrics: (kpis as { data: Metric[] }).data,
         ...(rework ? { rework } : {}),
+        // Passed only when the engine produced it; absent keeps the legacy finding policy.
+        ...(performanceInterpretation?.status === 'ok' ? { performanceInterpretation: performanceInterpretation.data } : {}),
       },
       targets ?? [],
     );
-  }, [api, discovery, kpis, scope, selectedTraces, targets, rework]);
+  }, [api, discovery, kpis, scope, selectedTraces, targets, rework, performanceInterpretation]);
 
   // Separate memo: a target edit re-evaluates immediately without recomputing metrics.
   const evaluations = useMemo(
@@ -276,8 +314,12 @@ export function AnalysisProvider({ children }: { children: ReactNode }) {
       xesImport,
       kpiContextFor,
       rework,
+      legacySelectedTraces,
+      caseScope,
+      performanceDomain,
+      performanceInterpretation,
     }),
-    [provider, api, validation, traces, processKeys, processTraces, selectedTraces, scope, discovery, kpis, findings, evaluations, traceByKey, allTraces, activityEvidence, xesImport, kpiContextFor, rework],
+    [provider, api, validation, traces, processKeys, processTraces, selectedTraces, scope, discovery, kpis, findings, evaluations, traceByKey, allTraces, activityEvidence, xesImport, kpiContextFor, rework, legacySelectedTraces, caseScope, performanceDomain, performanceInterpretation],
   );
 
   return <AnalysisContext.Provider value={value}>{children}</AnalysisContext.Provider>;

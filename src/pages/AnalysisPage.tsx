@@ -48,6 +48,20 @@ import {
 import { CaseList, CaseTimeline, FindingCard, designFromFinding, findingRule } from './analysis/inspector';
 import { ModeSummary, festivalReworkKpiId, type HandoverView, type ReworkView } from './analysis/summary';
 import { PatternsPanel, ReplayBar, ReworkPanel, VariantList } from './analysis/modes';
+import {
+  MEANING_TEXT,
+  NEUTRAL_COLOR,
+  REASON_TEXT,
+  STAT_HELP,
+  STAT_LABEL,
+  SUPPORT_TEXT,
+  findMeasurement,
+  heatDomain,
+  heatPosition,
+  statOf,
+  type PerfStat,
+} from './analysis/perfInterp';
+import type { PerformanceInterpretation, PerformanceMeasurement } from '../v04-contracts';
 
 const MODES: { id: AnalysisMode; label: string; icon: IconName; question: string; help: string }[] = [
   { id: 'frequency', label: 'Frequency', icon: 'graph', question: 'What actually happens?', help: 'Boxes are activities, arrows are what directly followed what in the same case. Numbers count how often.' },
@@ -82,7 +96,12 @@ function Explorer({ navigate }: { navigate: (p: PageId) => void }) {
 
   const [selection, setSelection] = useState<GraphSelection>(null);
   const [inspector, setInspector] = useState<InspectorView>({ kind: 'none' });
-  const [minDfg, setMinDfg] = useState(1);
+  const displayFilter = state.view.displayFilter ?? { minActivityCount: 1, minEdgeCount: 1 };
+  const minDfg = displayFilter.minEdgeCount;
+  const minAct = displayFilter.minActivityCount;
+  const setMinDfg = (n: number) => dispatch({ type: 'SET_VIEW', view: { displayFilter: { ...displayFilter, minEdgeCount: n } } });
+  const setMinAct = (n: number) => dispatch({ type: 'SET_VIEW', view: { displayFilter: { ...displayFilter, minActivityCount: n } } });
+  const [perfStat, setPerfStat] = useState<PerfStat>('meanMin');
   const [minWtn, setMinWtn] = useState(1);
   const [perfMetric, setPerfMetric] = useState<GapType>('inter_event');
   const [variantId, setVariantId] = useState<string | null>(null);
@@ -159,6 +178,7 @@ function Explorer({ navigate }: { navigate: (p: PageId) => void }) {
   const vs = variants?.status === 'ok' ? variants.data : null;
   const fs = useMemo(() => (findings?.status === 'ok' ? findings.data : []), [findings]);
   const ae = activityEvidence?.status === 'ok' ? activityEvidence.data : null;
+  const interp = a.performanceInterpretation?.status === 'ok' ? a.performanceInterpretation.data : null;
   // Roles are the default hand-over view whenever the engine provides role-level hand-overs.
   const handoverView: HandoverView = ra?.roleHandoffs ? handoverPref ?? 'roles' : 'resources';
   const changeHandoverView = (v: HandoverView) => {
@@ -220,15 +240,18 @@ function Explorer({ navigate }: { navigate: (p: PageId) => void }) {
   }, [caseKey, traceByKey, mode, selectedVariant, activeFinding, patternHl, dfgData, ae, effectiveReworkView, a.rework, handoverView, ra]);
 
   /* ---------- graph spec ---------- */
+  // Colour domain: the whole scope, never the display filter (V04 §3.2). With the engine's
+  // interpretation it covers eligible measurements only; legacy builds use every measured transition.
   const perfScale = useMemo(() => {
+    if (interp) return heatDomain(interp, perfMetric, perfStat);
     if (!perf || !dfgData) return null;
     const vals = dfgData.edges
-      .filter((e) => e.count >= minDfg)
       .map((e) => gapFor(perf.gaps, perfMetric, e.from, e.to)?.meanMin)
       .filter((v): v is number => v !== undefined);
     if (!vals.length) return { min: 0, max: 0, any: false };
     return { min: Math.min(...vals), max: Math.max(...vals), any: true };
-  }, [perf, dfgData, perfMetric, minDfg]);
+  }, [interp, perf, dfgData, perfMetric, perfStat]);
+  const hasNeutral = !!interp && interp.measurements.some((m) => m.metricType === perfMetric && !m.investigation.eligible && m.statistics.n > 0);
 
   const replayBadges = useMemo(() => {
     if (mode !== 'replay' || !replayFrame) return null;
@@ -253,28 +276,52 @@ function Explorer({ navigate }: { navigate: (p: PageId) => void }) {
     if (!dfgData) return null;
     const gaps = perf?.gaps ?? null;
     const aeBy = ae ? new Map(ae.activities.map((x) => [x.activity, x])) : null;
+    const measure = (from: string, to: string | null, type: PerformanceMeasurement['metricType']) =>
+      interp ? findMeasurement(interp, type, from, to) : undefined;
+    const interpValue = (m: PerformanceMeasurement | undefined) => (m && m.statistics.n > 0 ? statOf(m.statistics, perfStat) : null);
     return dfgGraph(dfgData, {
       minCount: minDfg,
+      minActivityCount: minAct,
       highlight,
       edgeLabel:
         mode === 'performance'
           ? (e) => {
+              if (interp) {
+                const m = measure(e.from, e.to, perfMetric);
+                const v = interpValue(m);
+                if (v === null) return 'no data';
+                return m!.investigation.reason === 'normal_performance_span' ? `${fmtMinutes(v)} · performance` : fmtMinutes(v);
+              }
               const g = gapFor(gaps, perfMetric, e.from, e.to);
               return g ? fmtMinutes(g.meanMin) : 'no data';
             }
           : undefined,
       edgeColor:
-        mode === 'performance' && perfScale?.any
+        mode === 'performance'
           ? (e) => {
+              if (interp) {
+                const m = measure(e.from, e.to, perfMetric);
+                const v = interpValue(m);
+                if (v === null) return undefined;
+                if (!m!.investigation.eligible) return NEUTRAL_COLOR;
+                return perfScale?.any ? heatColor(heatPosition(v, perfScale)) : undefined;
+              }
               const g = gapFor(gaps, perfMetric, e.from, e.to);
-              if (!g) return undefined;
-              const span = perfScale.max - perfScale.min;
-              return heatColor(span > 0 ? (g.meanMin - perfScale.min) / span : 0.5);
+              if (!g || !perfScale?.any) return undefined;
+              return heatColor(heatPosition(g.meanMin, perfScale));
             }
           : undefined,
-      edgeNoData: mode === 'performance' ? (e) => !gapFor(gaps, perfMetric, e.from, e.to) : undefined,
+      edgeNoData:
+        mode === 'performance'
+          ? (e) => (interp ? interpValue(measure(e.from, e.to, perfMetric)) === null : !gapFor(gaps, perfMetric, e.from, e.to))
+          : undefined,
       nodeText: (n) => {
         if (mode === 'performance') {
+          if (interp) {
+            const m = measure(n.activity, null, 'service');
+            const v = interpValue(m);
+            return { primary: n.count.toLocaleString('en-US'), secondary: v !== null ? `service ${STAT_LABEL[perfStat].toLowerCase()} ${fmtMinutes(v)} · n=${m!.statistics.n}` : 'no service time' };
+          }
           const s = serviceFor(gaps, n.activity);
           return { primary: n.count.toLocaleString('en-US'), secondary: s ? `service ${fmtMinutes(s.meanMin)} · n=${s.n}` : 'no service time' };
         }
@@ -294,13 +341,13 @@ function Explorer({ navigate }: { navigate: (p: PageId) => void }) {
           const r = replayBadges.get(n.activity);
           const total = r ? r.latest + r.active + r.done : 0;
           return total
-            ? { badge: String(total), badgeTone: r!.active ? 'brand' : r!.done === total ? 'green' : 'slate', secondary: [r!.active && `${r!.active} active`, r!.latest && `${r!.latest} here`, r!.done && `${r!.done} done`].filter(Boolean).join(' · ') }
+            ? { tokens: { active: r!.active, here: r!.latest, done: r!.done }, badge: String(total), badgeTone: r!.active ? 'brand' : r!.done === total ? 'green' : 'slate', secondary: [r!.active && `${r!.active} in activity`, r!.latest && `${r!.latest} after step`, r!.done && `${r!.done} done`].filter(Boolean).join(' · ') }
             : { secondary: 'no cases here now' };
         }
         return {};
       },
     });
-  }, [mode, ra, focus, minWtn, highlight, dfgData, perf, ae, minDfg, perfMetric, perfScale, replayBadges, handoverView, effectiveReworkView, a.rework]);
+  }, [mode, ra, focus, minWtn, highlight, dfgData, perf, ae, minDfg, minAct, perfMetric, perfStat, perfScale, interp, replayBadges, handoverView, effectiveReworkView, a.rework]);
 
   const onSelect = useCallback((s: GraphSelection) => {
     setSelection(s);
@@ -373,6 +420,8 @@ function Explorer({ navigate }: { navigate: (p: PageId) => void }) {
         selection={selection}
         gaps={perf?.gaps ?? null}
         coverage={perf?.transitionCoverage}
+        interp={interp}
+        perfStat={perfStat}
         onSelect={setSelection}
         onPick={pickCase}
         repeat={ae?.activities}
@@ -414,6 +463,35 @@ function Explorer({ navigate }: { navigate: (p: PageId) => void }) {
           <b className="w-6 tabular text-slate-800">{mode === 'handover' ? minWtn : minDfg}×</b>
         </label>
       )}
+      {(mode === 'frequency' || mode === 'performance' || mode === 'rework') && (
+        <label className="flex items-center gap-2 text-xs text-slate-600" title="Display filter only. Hidden activities never create a new arrow, and calculations, rankings and exports are unchanged.">
+          Hide steps seen fewer than
+          <input
+            type="range"
+            min={1}
+            max={Math.max(1, ...(dfgData?.nodes.map((n) => n.count) ?? [1]))}
+            value={minAct}
+            onChange={(e) => setMinAct(Number(e.target.value))}
+            className="w-24 accent-brand-600"
+            aria-label="Minimum activity count"
+          />
+          <b className="w-8 tabular text-slate-800">{minAct}×</b>
+        </label>
+      )}
+      {mode === 'performance' && (
+        <Segmented<PerfStat>
+          size="sm"
+          ariaLabel="Statistic"
+          value={interp ? perfStat : 'meanMin'}
+          onChange={(v) => interp && setPerfStat(v)}
+          options={(['meanMin', 'medianMin', 'p95Min', 'maxMin'] as PerfStat[]).map((id) => ({
+            id,
+            label: STAT_LABEL[id],
+            title: interp ? STAT_HELP[id] : id === 'meanMin' ? 'Mean from the current engine build.' : 'Median, P95 and Max arrive with the engine’s performance interpretation (v0.4), which this build does not provide yet.',
+            disabled: !interp && id !== 'meanMin',
+          }))}
+        />
+      )}
       {mode === 'performance' && (
         <Segmented<GapType>
           size="sm"
@@ -443,19 +521,27 @@ function Explorer({ navigate }: { navigate: (p: PageId) => void }) {
       {stats && (mode === 'frequency' || mode === 'performance' || mode === 'handover' || mode === 'rework') && (
         <span className="text-xs text-slate-500 tabular">
           Showing <b className="text-slate-700">{stats.shownEdges}</b> of {plural(stats.totalEdges, mode === 'handover' ? (handoverView === 'roles' ? 'role pair' : 'hand-over pair') : 'transition')}
-          {stats.shownEdges < stats.totalEdges && <Badge tone="brand" className="ml-1.5">display filter · results unchanged</Badge>}
+          {mode !== 'handover' && !!stats.hiddenActivities && <span> · {plural(stats.hiddenActivities, 'step')} hidden</span>}
+          {(stats.shownEdges < stats.totalEdges || !!stats.hiddenActivities) && <Badge tone="brand" className="ml-1.5">display filter · results unchanged</Badge>}
           {mode === 'handover' && !!stats.hiddenNodes && <span className="ml-1.5">· {plural(stats.hiddenNodes, 'resource')} without a visible arrow hidden</span>}
-          {stats.shownEdges < stats.totalEdges && (
-            <button type="button" className="ml-1.5 font-medium text-brand-700 hover:underline" onClick={() => { (mode === 'handover' ? setMinWtn : setMinDfg)(1); setFocus(new Set()); }}>Show all</button>
+          {(stats.shownEdges < stats.totalEdges || !!stats.hiddenActivities) && (
+            <button type="button" className="ml-1.5 font-medium text-brand-700 hover:underline" onClick={() => { (mode === 'handover' ? setMinWtn : setMinDfg)(1); setMinAct(1); setFocus(new Set()); }}>Show all</button>
           )}
         </span>
       )}
       <div className="ml-auto flex items-center gap-3">
         {mode === 'performance' && perfScale?.any && (
-          <span className="flex items-center gap-1.5 text-[11px] text-slate-500 tabular">
-            {fmtMinutes(perfScale.min)}
-            <span className="h-2 w-20 rounded-full" style={{ background: `linear-gradient(90deg, ${heatColor(0)}, ${heatColor(0.5)}, ${heatColor(1)})` }} />
-            {fmtMinutes(perfScale.max)}
+          <span className="flex items-center gap-1.5 text-[11px] text-slate-500 tabular" title={interp ? 'Colour range: every eligible measurement in the whole scope (display filters do not change it).' : 'Colour range: every measured transition in the scope.'}>
+            <span>{interp ? STAT_LABEL[perfStat] : 'Mean'}</span>
+            <span>{fmtMinutes(perfScale.min)}</span>
+            <span className="h-2 w-20 rounded-full" style={{ background: perfScale.min === perfScale.max ? heatColor(0.5) : `linear-gradient(90deg, ${heatColor(0)}, ${heatColor(0.5)}, ${heatColor(1)})` }} />
+            <span>{fmtMinutes(perfScale.max)}</span>
+          </span>
+        )}
+        {mode === 'performance' && hasNeutral && (
+          <span className="flex items-center gap-1 text-[11px] text-slate-500" title={REASON_TEXT.normal_performance_span}>
+            <span className="inline-block h-[3px] w-5 rounded" style={{ background: NEUTRAL_COLOR }} />
+            <span>normal performance · not ranked</span>
           </span>
         )}
         <span className="hidden items-center gap-1 text-[11px] text-slate-500 2xl:flex">
@@ -549,6 +635,7 @@ function Explorer({ navigate }: { navigate: (p: PageId) => void }) {
             question={modeMeta.question}
             guide={{ label: modeMeta.label, text: modeMeta.help }}
             perfMetric={perfMetric}
+            perfStat={perfStat}
             reworkView={effectiveReworkView}
             handoverView={handoverView}
             onPickEdge={(f, t) => setSelection({ type: 'edge', id: edgeId(f, t) })}
@@ -660,7 +747,7 @@ function ModeFindings({
   const [expanded, setExpanded] = useState<string | null>(null);
   const relevant =
     mode === 'performance'
-      ? findings.filter((f) => !!f.edge || findingRule(f)?.startsWith('target') || findingRule(f) === 'audience_queue')
+      ? findings.filter((f) => !!f.edge || findingRule(f)?.startsWith('target') || findingRule(f) === 'audience_queue' || findingRule(f) === 'stage_readiness')
       : mode === 'handover'
         ? findings.filter((f) => findingRule(f) === 'workload')
         : mode === 'frequency'
@@ -718,7 +805,11 @@ function DfgInspector({
   onSelect,
   onPick,
   repeat,
+  interp,
+  perfStat,
 }: {
+  interp: PerformanceInterpretation | null;
+  perfStat: PerfStat;
   dfg: DFG;
   selection: NonNullable<GraphSelection>;
   gaps: GapSummary[] | null;
@@ -784,6 +875,7 @@ function DfgInspector({
           />
           {rep ? <Metric label="Extra repeats" value={rep.extraOccurrenceCount} sub={plural(rep.repeatedCaseKeys.length, 'case')} /> : <div />}
         </div>
+        {interp && <MeasurementCard m={findMeasurement(interp, 'service', activity, null)} highlight={perfStat} onPick={onPick} />}
         <EdgeList title="Next steps" edges={out} dir="to" onSelect={(f, t) => onSelect({ type: 'edge', id: edgeId(f, t) })} />
         <EdgeList title="Previous steps" edges={inc} dir="from" onSelect={(f, t) => onSelect({ type: 'edge', id: edgeId(f, t) })} />
         <CaseList caseKeys={node.caseKeys} onPick={onPick} />
@@ -815,7 +907,53 @@ function DfgInspector({
           <TimingRow label={`Service of “${from}”`} value={fmtGap(serviceFor(gaps, from))} n={serviceFor(gaps, from)?.n} />
         </div>
       </div>
+      {interp ? (
+        <div className="space-y-2">
+          <SectionLabel right={<InfoTip>From the engine’s shared performance interpretation: the same values drive the map colours, the summary ranking, findings and the evidence export.</InfoTip>}>Statistics</SectionLabel>
+          <MeasurementCard m={findMeasurement(interp, 'inter_event', from, to)} highlight={perfStat} onPick={onPick} />
+          <MeasurementCard m={findMeasurement(interp, 'matched_gap', from, to)} highlight={perfStat} onPick={onPick} />
+        </div>
+      ) : (
+        <p className="text-[11.5px] text-slate-500">Median, P95, Max and investigation status come with the engine’s performance interpretation, which this build does not provide yet. Means above are the current engine values.</p>
+      )}
       <CaseList caseKeys={edge.caseKeys} onPick={onPick} />
+    </div>
+  );
+}
+
+/** One engine measurement: statistics, coverage, support and the engine's investigation reason. */
+function MeasurementCard({ m, highlight, onPick }: { m: PerformanceMeasurement | undefined; highlight: PerfStat; onPick: (k: string) => void }) {
+  const [open, setOpen] = useState(false);
+  if (!m) return null;
+  const st = m.statistics;
+  return (
+    <div className={cx('rounded-lg border px-2.5 py-2 text-[12.5px]', m.investigation.eligible ? 'border-slate-200' : 'border-violet-200 bg-violet-50/40')}>
+      <div className="flex items-baseline justify-between gap-2">
+        <span className="font-medium text-slate-700">{MEANING_TEXT[m.meaning]}</span>
+        <Badge tone={m.support === 'low' ? 'amber' : 'neutral'}>{SUPPORT_TEXT[m.support]}</Badge>
+      </div>
+      <div className="mt-1.5 grid grid-cols-4 gap-1 text-center tabular">
+        {(['meanMin', 'medianMin', 'p95Min', 'maxMin'] as PerfStat[]).map((k) => (
+          <div key={k} className={cx('rounded px-1 py-1', k === highlight ? 'bg-brand-50 ring-1 ring-brand-200' : 'bg-slate-50')}>
+            <div className="text-[10.5px] uppercase tracking-wide text-slate-500">{STAT_LABEL[k]}</div>
+            <div className="font-semibold text-slate-900">{st[k] === null ? 'N/A' : fmtMinutes(st[k])}</div>
+          </div>
+        ))}
+      </div>
+      <div className="mt-1.5 text-[11px] text-slate-500 tabular">
+        <span>n = {st.n} observations · {plural(st.distinctCaseCount, 'distinct case')}</span>
+        <span> · measured {m.coverage.measured} of {m.coverage.eligible}</span>
+        {!!m.coverage.overlapCount && <span> · {m.coverage.overlapCount} overlapping</span>}
+        {!!m.coverage.missingCount && <span> · {m.coverage.missingCount} missing</span>}
+      </div>
+      <p className="mt-1 text-[11.5px] leading-snug text-slate-600">{REASON_TEXT[m.investigation.reason]}</p>
+      <p className="mt-0.5 text-[11px] leading-snug text-slate-400">{m.definition}</p>
+      {m.caseKeys.length > 0 && (
+        <button type="button" className="mt-1 text-[11.5px] font-medium text-brand-700 hover:underline" onClick={() => setOpen((v) => !v)}>
+          {open ? 'Hide' : 'Show'} {plural(m.caseKeys.length, 'contributing case')}
+        </button>
+      )}
+      {open && <CaseList caseKeys={m.caseKeys} onPick={onPick} label="Cases with an observation" />}
     </div>
   );
 }

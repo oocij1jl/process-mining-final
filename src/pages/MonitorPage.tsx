@@ -185,8 +185,12 @@ function KpiCard({ metric: m, target, status, onDrill, findings }: { metric: Met
     setEditing(false);
   };
   const breach = target && status === 'breached' ? targetBreachFinding(findings, target) : undefined;
-  const directional = target && m.problemCaseKeys ? m.problemCaseKeys[target.direction] : undefined;
-  const problemKeys = breach?.evidenceKind === 'unavailable' ? null : breach ? breach.caseKeys : directional ?? null;
+  const ev = m.evidence;
+  // v0.4 evidence: only directional problem cases count as per-case problems; a mean breach stays aggregate.
+  const directional = target ? (ev ? ev.problemCaseKeys[target.direction] : m.problemCaseKeys ? m.problemCaseKeys[target.direction] : undefined) : undefined;
+  const problemKeys = ev ? directional ?? null : breach?.evidenceKind === 'unavailable' ? null : breach ? breach.caseKeys : directional ?? null;
+  const evidenceKeys = ev ? (ev.primaryKind === 'numerator_cases' ? ev.numeratorCaseKeys ?? [] : ev.contributorCaseKeys) : m.caseKeys;
+  const evidenceLabel = ev ? (ev.primaryKind === 'numerator_cases' ? 'numerator cases' : ev.primaryKind === 'metric_contributors' ? 'contributing cases' : 'cases') : 'measurement evidence';
   const question = kpiQuestion(m.id);
   return (
     <div className={cx('flex flex-col rounded-xl border bg-white px-4 py-3', status === 'breached' ? 'border-red-200' : status === 'met' ? 'border-emerald-200' : 'border-slate-200')}>
@@ -224,11 +228,13 @@ function KpiCard({ metric: m, target, status, onDrill, findings }: { metric: Met
               {plural(problemKeys.length, 'problem case')} →
             </button>
           )}
-          {m.caseKeys.length > 0 && (
-            <button type="button" className="text-slate-600 hover:underline" onClick={() => onDrill(m.caseKeys, `${kpiName(m.id)} · contributing cases`)}>
-              show cases ({m.caseKeys.length})
+          {evidenceKeys.length > 0 && (
+            <button type="button" className="text-slate-600 hover:underline" onClick={() => onDrill(evidenceKeys, `${kpiName(m.id)} · ${evidenceLabel}`)}>
+              {evidenceLabel} ({evidenceKeys.length})
             </button>
           )}
+          {ev && ev.missingCases.length > 0 && <span className="text-slate-500" title={ev.missingCases.slice(0, 5).map((x) => `${x.caseKey}: ${x.reason}`).join('\n')}>{ev.missingCases.length} not measurable</span>}
+          {ev?.measurementAvailability === 'not_case_attributable' && <span className="text-slate-500">aggregate · not attributable to cases</span>}
           <InfoTip label="Definition">{m.definition}{status === 'breached' && !problemKeys ? ' This is an aggregate target; no individual case is singled out.' : ''}</InfoTip>
         </div>
       )}

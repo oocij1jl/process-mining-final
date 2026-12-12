@@ -1,3 +1,4 @@
+import { UsageGuide } from '../components/UsageGuide';
 import { useMemo, useState, type DragEvent, type ReactNode } from 'react';
 import { callEngine, hasCapability, type EngineResult } from '../adapters/engineAdapter';
 import { UI_FIXTURE_CSV, UI_FIXTURE_DATASET_NAME } from '../adapters/fixtures/uiFixture';
@@ -277,6 +278,7 @@ function Landing({
           <FestivalCaseCard manifest={manifest} busy={busy} onFestival={onFestival} />
         </div>
       </section>
+      <UsageGuide navigate={(p) => onQuestion(p)} />
 
       {error}
 
@@ -524,6 +526,7 @@ function LoadedDataset({
           </>
         }
       />
+      <UsageGuide navigate={(p) => onQuestion(p)} />
       {error}
       {dataset.sourceKind === 'user_upload' && (
         <Notice tone="info" title="Your log is kept only in this browser tab">

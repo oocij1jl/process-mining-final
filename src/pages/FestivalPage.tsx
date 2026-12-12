@@ -4,6 +4,7 @@
  * evidence is a lookup of recorded festival_id + performance_id values (no
  * merged traces, no causal claims, no audience-to-performer matching).
  */
+import { ReadinessCrossTab } from './festival/Readiness';
 import { useMemo, useState, type ReactNode } from 'react';
 import { Bar, BarChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
 import type { Metric, ThroughputBucket, Trace } from '../contracts';
@@ -148,6 +149,7 @@ function Content({ navigate }: { navigate: (p: PageId) => void }) {
       </Card>
 
       <LinkExplorer stage={byProcess.get('stage') ?? []} equipment={byProcess.get('equipment') ?? []} />
+      <ReadinessCrossTab allStage={byProcess.get('stage') ?? []} allEquipment={byProcess.get('equipment') ?? []} />
 
       <div className="grid gap-4 lg:grid-cols-3">
         {PROCESSES.map((p) => {

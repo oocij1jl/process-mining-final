@@ -5,6 +5,7 @@ import type { EventWindow, ReplayFrame, ReplayIndex } from '../../v03-contracts'
 import { callEngine, hasCapability } from '../../adapters/engineAdapter';
 import { useAnalysis } from '../../state/analysis';
 import { useStore, useWorkspace } from '../../state/store';
+import { completionDefinitionKey, fromLocalInput, replayScopeIdentity, toLocalInput } from '../../lib/replayScope';
 import { fmtInstant, fmtNumber, fmtShare, fmtValue, plural } from '../../lib/format';
 import { kpiName } from '../../lib/kpiCatalog';
 import { Icon } from '../../components/icons';
@@ -291,68 +292,29 @@ const SPEEDS = [
 ];
 
 /**
- * Replay control bar. The engine builds the index (once per scope) and answers
- * each frame query; the UI only owns play/pause/speed/scrub and the window.
+ * Replay control bar. The engine builds the index (once per scope), answers each
+ * frame query and advances the cursor (advanceReplayCursor). The UI owns only
+ * play/pause/speed/seek/window state, keyed by the V04 ReplayScopeIdentity so a
+ * new dataset, filter, completion definition or index rebuild resets everything
+ * at once (V04_CONTRACT §4).
  */
 export function ReplayBar({ variants, onFrame }: { variants: Variant[]; onFrame: (f: ReplayFrame | null) => void }) {
-  const { api, selectedTraces } = useAnalysis();
+  const { api, selectedTraces, scope, provider } = useAnalysis();
   const ws = useWorkspace();
-  const completion = ws?.completionActivities?.length ? { completionActivities: ws.completionActivities } : undefined;
+  const labels = ws?.completionActivities?.length ? ws.completionActivities : null;
+  const labelsKey = completionDefinitionKey(labels);
   const available = hasCapability(api, 'buildReplayIndex') && hasCapability(api, 'getReplayFrame');
-  const index = useMemo(
-    () => (available ? callEngine(api, 'buildReplayIndex', selectedTraces, completion) : null),
+  // indexRevision: increases every time the index is rebuilt in this session (never a stored timestamp).
+  const revision = useRef(0);
+  const built = useMemo(() => {
+    if (!available) return null;
+    revision.current += 1;
+    const completion = labels ? { completionActivities: labels } : undefined;
+    return { result: callEngine(api, 'buildReplayIndex', selectedTraces, completion), revision: revision.current };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [api, available, selectedTraces, completion?.completionActivities.join('\u0000')],
-  );
-  const idx: ReplayIndex | null = index?.status === 'ok' ? index.data : null;
-  const obs = idx?.observationWindow ?? null;
-  const [win, setWin] = useState<EventWindow | null>(null);
-  const [cursor, setCursor] = useState<number | null>(null);
-  const [playing, setPlaying] = useState(false);
-  const [speed, setSpeed] = useState(10);
-  const [variant, setVariant] = useState<string>('all');
+  }, [api, available, selectedTraces, labelsKey]);
 
-  useEffect(() => {
-    setWin(obs);
-    setCursor(obs ? obs.startMs : null);
-    setPlaying(false);
-    // Default speed: the whole observation window plays in about a minute.
-    if (obs) {
-      const perSec = (obs.endMs - obs.startMs) / 60_000 / 60;
-      setSpeed(SPEEDS.reduce((best, s) => (Math.abs(Math.log(s.id / perSec)) < Math.abs(Math.log(best / perSec)) ? s.id : best), SPEEDS[0]!.id));
-    }
-  }, [obs?.startMs, obs?.endMs]); // eslint-disable-line react-hooks/exhaustive-deps
-
-  const frame = useMemo(() => {
-    if (!idx || !win || cursor === null) return null;
-    // The engine requires an integer instant inside [start, end): playback advances in fractional ms.
-    const cursorMs = Math.min(Math.max(Math.floor(cursor), win.startMs), win.endMs - 1);
-    return callEngine(api, 'getReplayFrame', idx, { window: win, cursorMs, variantIds: variant === 'all' ? undefined : [variant] });
-  }, [api, idx, win, cursor, variant]);
-
-  useEffect(() => {
-    onFrame(frame?.status === 'ok' ? frame.data : null);
-  }, [frame, onFrame]);
   useEffect(() => () => onFrame(null), [onFrame]);
-
-  // Interval with real elapsed time: keeps advancing even when the tab is throttled (rAF pauses in background tabs).
-  const timer = useRef<ReturnType<typeof setInterval> | null>(null);
-  useEffect(() => {
-    if (!playing || !win) return;
-    let last = performance.now();
-    timer.current = setInterval(() => {
-      const now = performance.now();
-      const dt = (now - last) / 1000;
-      last = now;
-      setCursor((c) => Math.min(Math.round((c ?? win.startMs) + dt * speed * 60_000), win.endMs - 1));
-    }, 100);
-    return () => {
-      if (timer.current) clearInterval(timer.current);
-    };
-  }, [playing, speed, win]);
-  useEffect(() => {
-    if (playing && win && cursor !== null && cursor >= win.endMs - 1) setPlaying(false);
-  }, [playing, win, cursor]);
 
   if (!available) {
     return (
@@ -361,74 +323,170 @@ export function ReplayBar({ variants, onFrame }: { variants: Variant[]; onFrame:
       </div>
     );
   }
-  if (index && index.status !== 'ok') return <div className="border-t border-slate-100 p-3"><EngineGate result={index}>{() => null}</EngineGate></div>;
-  if (!idx || !obs || !win || cursor === null) {
+  if (!built || !scope) return null;
+  if (built.result.status !== 'ok') return <div className="border-t border-slate-100 p-3"><EngineGate result={built.result}>{() => null}</EngineGate></div>;
+  const identityKey = JSON.stringify(replayScopeIdentity(scope, provider, labels, built.revision));
+  return <ReplayPlayer key={identityKey} identityKey={identityKey} idx={built.result.data} variants={variants} hasCompletion={!!labels} onFrame={onFrame} />;
+}
+
+function ReplayPlayer({
+  identityKey, idx, variants, hasCompletion, onFrame,
+}: {
+  identityKey: string;
+  idx: ReplayIndex;
+  variants: Variant[];
+  hasCompletion: boolean;
+  onFrame: (f: ReplayFrame | null) => void;
+}) {
+  const { api } = useAnalysis();
+  const obs = idx.observationWindow;
+  const canAdvance = hasCapability(api, 'advanceReplayCursor');
+  // One reset per identity: this component is remounted when identityKey changes.
+  const [win, setWin] = useState<EventWindow | null>(obs);
+  const [cursor, setCursor] = useState<number | null>(obs ? obs.startMs : null);
+  const [playing, setPlaying] = useState(false);
+  const [variant, setVariant] = useState<string>('all');
+  const [speed, setSpeed] = useState(() => {
+    if (!obs) return 10;
+    // Default speed: the whole observation window plays in about a minute.
+    const perSec = (obs.endMs - obs.startMs) / 60_000 / 60;
+    return SPEEDS.reduce((best, s) => (Math.abs(Math.log(s.id / perSec)) < Math.abs(Math.log(best / perSec)) ? s.id : best), SPEEDS[0]!.id);
+  });
+  const [advanceError, setAdvanceError] = useState<string | null>(null);
+
+  const variantIds = useMemo(() => new Set(idx.cases.map((c) => c.variantId).filter((v): v is string => v !== null)), [idx]);
+  const variantOptions = useMemo(() => [...variants].filter((v) => variantIds.has(v.id)).sort((a, b) => b.count - a.count), [variants, variantIds]);
+
+  const frame = useMemo(() => {
+    if (!win || cursor === null) return null;
+    return callEngine(api, 'getReplayFrame', idx, { window: win, cursorMs: cursor, variantIds: variant === 'all' ? undefined : [variant] });
+  }, [api, idx, win, cursor, variant]);
+
+  useEffect(() => {
+    onFrame(frame?.status === 'ok' ? frame.data : null);
+  }, [frame, onFrame]);
+  useEffect(() => () => onFrame(null), [onFrame, identityKey]);
+
+  // Playback: a fixed anchor + cumulative wall-clock time, advanced by the engine helper.
+  // Re-anchored on start, resume, speed change and window change (this effect re-runs).
+  const cursorRef = useRef(cursor);
+  cursorRef.current = cursor;
+  useEffect(() => {
+    if (!playing || !win || cursorRef.current === null) return;
+    const anchorMs = cursorRef.current;
+    const wallStart = performance.now();
+    const id = setInterval(() => {
+      const r = callEngine(api, 'advanceReplayCursor', win, anchorMs, performance.now() - wallStart, speed);
+      if (r.status !== 'ok') {
+        setAdvanceError(r.message);
+        setPlaying(false);
+        return;
+      }
+      setCursor(r.data.cursorMs);
+      if (r.data.ended) setPlaying(false);
+    }, 100);
+    return () => clearInterval(id);
+  }, [playing, speed, win, api]);
+
+  if (!obs || !win || cursor === null) {
     return <div className="border-t border-slate-100 p-3 text-[13px] text-slate-500">No recorded events to replay in this scope.</div>;
   }
-  const toLocal = (ms: number) => {
-    const d = new Date(ms);
-    const pad = (n: number) => String(n).padStart(2, '0');
-    return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+  const lastMs = win.endMs - 1;
+  const atEnd = cursor >= lastMs;
+  const seek = (ms: number) => {
+    setPlaying(false);
+    setCursor(Math.min(Math.max(Math.trunc(ms), win.startMs), lastMs));
   };
   const setWindowPart = (part: 'startMs' | 'endMs', value: string) => {
-    const ms = new Date(value).getTime();
-    if (!Number.isFinite(ms)) return;
+    const ms = fromLocalInput(value);
+    if (ms === null) return;
     const next = { ...win, [part]: ms };
     if (next.endMs <= next.startMs) return;
+    // Window changes pause first, then clamp the cursor into [start, end).
+    setPlaying(false);
     setWin(next);
     setCursor((c) => Math.min(Math.max(c ?? next.startMs, next.startMs), next.endMs - 1));
   };
+  const counts = frame?.status === 'ok' ? frame.data.counts : null;
   return (
     <div className="space-y-2 border-t border-slate-100 bg-white px-3 py-2.5">
       <div className="flex flex-wrap items-center gap-2">
-        <Button size="sm" variant="primary" icon={playing ? 'pause' : 'play'} onClick={() => {
-          if (!playing && cursor >= win.endMs - 1) setCursor(win.startMs);
-          setPlaying((p) => !p);
-        }}>
-          {playing ? 'Pause' : 'Play'}
+        <Button
+          size="sm"
+          variant="primary"
+          icon={playing ? 'pause' : 'play'}
+          disabled={!canAdvance}
+          title={canAdvance ? undefined : 'Playback needs advanceReplayCursor, which this engine build does not provide. Use the time slider.'}
+          onClick={() => {
+            setAdvanceError(null);
+            if (!playing && atEnd) setCursor(win.startMs);
+            setPlaying((p) => !p);
+          }}
+        >
+          {playing ? 'Pause' : atEnd ? 'Restart' : cursor > win.startMs ? 'Resume' : 'Play'}
         </Button>
-        <Button size="sm" variant="ghost" icon="rewind" onClick={() => { setPlaying(false); setCursor(win.startMs); }} aria-label="Back to start" />
+        <Button size="sm" variant="ghost" icon="rewind" onClick={() => seek(win.startMs)} aria-label="Back to start" />
         <input
           type="range"
           min={win.startMs}
-          max={win.endMs - 1}
-          step={1000}
+          max={lastMs}
+          step={1}
           value={cursor}
-          onChange={(e) => { setPlaying(false); setCursor(Number(e.target.value)); }}
+          onChange={(e) => seek(Number(e.target.value))}
           className="min-w-[200px] flex-1 accent-brand-600"
           aria-label="Replay time"
         />
-        <span className="min-w-[180px] text-right text-[12.5px] font-semibold text-slate-800 tabular">{fmtInstant(cursor)}</span>
+        <span className="min-w-[180px] text-right text-[12.5px] font-semibold text-slate-800 tabular"><span>{fmtInstant(cursor)}</span>{atEnd && <span className="ml-1 text-slate-500">· end</span>}</span>
       </div>
       <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-xs text-slate-600">
         <label className="flex items-center gap-1.5">Speed
-          <Select className="!w-auto !py-0.5 text-xs" value={speed} onChange={(e) => setSpeed(Number(e.target.value))}>
+          <Select className="!w-auto !py-0.5 text-xs" value={speed} onChange={(e) => setSpeed(Number(e.target.value))} aria-label="Replay speed">
             {SPEEDS.map((s) => <option key={s.id} value={s.id}>{s.label}</option>)}
           </Select>
         </label>
         <label className="flex items-center gap-1.5">Variant
-          <Select className="!w-auto max-w-[200px] !py-0.5 text-xs" value={variant} onChange={(e) => setVariant(e.target.value)}>
+          <Select className="!w-auto max-w-[200px] !py-0.5 text-xs" value={variant} onChange={(e) => setVariant(e.target.value)} aria-label="Replay variant">
             <option value="all">All cases</option>
-            {[...variants].sort((a, b) => b.count - a.count).map((v, i) => <option key={v.id} value={v.id}>{i === 0 ? 'Main path' : `Variant ${i + 1}`} ({v.count})</option>)}
+            {variantOptions.map((v, i) => <option key={v.id} value={v.id}>{i === 0 ? 'Main path' : `Variant ${i + 1}`} ({v.count})</option>)}
           </Select>
         </label>
         <label className="flex items-center gap-1.5">From
-          <input type="datetime-local" className="rounded-md border border-slate-300 px-1.5 py-0.5" value={toLocal(win.startMs)} onChange={(e) => setWindowPart('startMs', e.target.value)} />
+          <input type="datetime-local" step="0.001" className="rounded-md border border-slate-300 px-1.5 py-0.5" value={toLocalInput(win.startMs)} onChange={(e) => setWindowPart('startMs', e.target.value)} aria-label="Replay window start" />
         </label>
-        <label className="flex items-center gap-1.5">to
-          <input type="datetime-local" className="rounded-md border border-slate-300 px-1.5 py-0.5" value={toLocal(win.endMs)} onChange={(e) => setWindowPart('endMs', e.target.value)} />
+        <label className="flex items-center gap-1.5" title="The window end is exclusive: events at exactly this instant are outside.">until
+          <input type="datetime-local" step="0.001" className="rounded-md border border-slate-300 px-1.5 py-0.5" value={toLocalInput(win.endMs)} onChange={(e) => setWindowPart('endMs', e.target.value)} aria-label="Replay window end (exclusive)" />
         </label>
-        {frame?.status === 'ok' && (
-          <span className="ml-auto flex items-center gap-2 tabular">
-            <span className="inline-flex items-center gap-1"><Icon name="play" className="h-3 w-3 text-brand-600" />{frame.data.counts.active} active</span>
-            <span>{frame.data.counts.latest_observation + frame.data.counts.last_observation} at a step</span>
-            <span className="text-emerald-700">{frame.data.counts.completed} completed</span>
-            <span className="text-slate-400">{frame.data.counts.not_yet_observed} not started</span>
+        {(win.startMs !== obs.startMs || win.endMs !== obs.endMs) && (
+          <button type="button" className="font-medium text-brand-700 hover:underline" onClick={() => { setPlaying(false); setWin(obs); setCursor(obs.startMs); }}>Full window</button>
+        )}
+        {counts && (
+          <span className="ml-auto flex flex-wrap items-center gap-x-3 gap-y-1 tabular">
+            <TokenKey tone="active" label={`${counts.active} in a recorded activity`} />
+            <TokenKey tone="here" label={`${counts.latest_observation + counts.last_observation} after a recorded step`} />
+            <TokenKey tone="done" label={`${counts.completed} completed`} />
+            <span className="text-slate-400">{counts.not_yet_observed} not started</span>
           </span>
         )}
       </div>
-      {!completion && <p className="text-[11px] text-slate-400">“Completed” needs a completion activity (set it in Monitor). Without it, cases end at their last recorded step.</p>}
+      {!hasCompletion && <p className="text-[11px] text-slate-400">“Completed” needs a completion activity (set it in Monitor). Without it, cases stay at their last recorded step.</p>}
+      {!canAdvance && <p className="text-[11px] text-amber-700">Automatic playback is not available in this engine build (advanceReplayCursor). The time slider still shows engine frames.</p>}
+      {advanceError && <p className="text-[11px] text-red-700">Playback stopped: {advanceError}</p>}
       {frame && frame.status !== 'ok' && <EngineGate result={frame}>{() => null}</EngineGate>}
     </div>
+  );
+}
+
+export const TOKEN_TONE = {
+  active: 'bg-brand-600',
+  here: 'bg-slate-400',
+  done: 'bg-emerald-500',
+} as const;
+
+function TokenKey({ tone, label }: { tone: keyof typeof TOKEN_TONE; label: string }) {
+  return (
+    <span className="inline-flex items-center gap-1">
+      <span className={cx('inline-block h-2 w-2 rounded-full', TOKEN_TONE[tone])} aria-hidden />
+      <span>{label}</span>
+    </span>
   );
 }

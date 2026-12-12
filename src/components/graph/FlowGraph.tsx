@@ -48,6 +48,8 @@ export interface GraphNodeSpec {
   badgeTone?: 'amber' | 'brand' | 'green' | 'slate' | 'red';
   dim?: boolean;
   highlight?: boolean;
+  /** Replay tokens: cases whose latest recorded state is this activity (engine ReplayFrame). */
+  tokens?: { active: number; here: number; done: number };
 }
 
 export interface GraphEdgeSpec {
@@ -154,10 +156,29 @@ function PPNode({ data }: NodeProps<Node<NodeData>>) {
         {spec.primary && <span className="rounded bg-slate-100 px-1.5 font-semibold text-slate-700">{spec.primary}</span>}
         {spec.secondary && <span className="truncate">{spec.secondary}</span>}
       </div>
+      {spec.tokens && <TokenRow tokens={spec.tokens} />}
       {spec.badge && (
         <span className={cx('absolute -right-2 -top-2.5 rounded-full px-1.5 py-0.5 text-[10.5px] font-bold shadow-sm tabular', BADGE[spec.badgeTone ?? 'brand'])}>{spec.badge}</span>
       )}
       {handles}
+    </div>
+  );
+}
+
+const TOKEN_MAX = 14;
+const TOKEN_CLASS = { active: 'bg-brand-600 pp-token-active', here: 'bg-slate-400', done: 'bg-emerald-500' } as const;
+
+/** Up to TOKEN_MAX dots on the node edge (one per case), then "+n". Recorded states only. */
+function TokenRow({ tokens }: { tokens: NonNullable<GraphNodeSpec['tokens']> }) {
+  const order: (keyof typeof TOKEN_CLASS)[] = ['active', 'here', 'done'];
+  const total = tokens.active + tokens.here + tokens.done;
+  if (!total) return null;
+  const dots: (keyof typeof TOKEN_CLASS)[] = [];
+  for (const k of order) for (let i = 0; i < tokens[k] && dots.length < TOKEN_MAX; i += 1) dots.push(k);
+  return (
+    <div className="pointer-events-none absolute -bottom-2 left-2 flex items-center gap-[3px] rounded-full bg-white/90 px-1 py-[2px] shadow-sm" aria-label={`${total} cases here`}>
+      {dots.map((k, i) => <span key={`${k}${i}`} className={cx('h-[7px] w-[7px] rounded-full', TOKEN_CLASS[k])} />)}
+      {total > dots.length && <span className="text-[9.5px] font-semibold leading-none text-slate-600 tabular">+{total - dots.length}</span>}
     </div>
   );
 }

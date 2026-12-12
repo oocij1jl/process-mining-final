@@ -6,6 +6,7 @@
 import type { DFG, Edge, GapSummary, ResourceAnalysis } from '../../contracts';
 import type { GraphEdgeSpec, GraphNodeSpec } from '../../components/graph/FlowGraph';
 import { fmtMinutes, plural, resourceLabel } from '../../lib/format';
+import { selectActivityDisplay, visibleTerminals } from '../../lib/displayFilter';
 
 export const START = '__start__';
 export const END = '__end__';
@@ -37,22 +38,30 @@ export interface DisplayStats {
   shownTerminal: number;
   totalTerminal: number;
   hiddenNodes?: number;
+  /** Activities hidden by the activity-frequency display filter. */
+  hiddenActivities?: number;
+  totalActivities?: number;
 }
 
 export interface DfgGraphOptions {
+  /** Minimum transition count (also applied to Start/End connectors). */
   minCount: number;
+  /** Minimum activity occurrence count (display only). Default 1. */
+  minActivityCount?: number;
   edgeLabel?: (e: Edge) => string | undefined;
   edgeColor?: (e: Edge) => string | undefined;
   edgeNoData?: (e: Edge) => boolean;
-  nodeText?: (n: DFG['nodes'][number]) => Pick<GraphNodeSpec, 'primary' | 'secondary' | 'accent' | 'badge' | 'badgeTone'>;
+  nodeText?: (n: DFG['nodes'][number]) => Pick<GraphNodeSpec, 'primary' | 'secondary' | 'accent' | 'badge' | 'badgeTone' | 'tokens'>;
   highlight?: Highlight | null;
 }
 
 export function dfgGraph(dfg: DFG, o: DfgGraphOptions): { nodes: GraphNodeSpec[]; edges: GraphEdgeSpec[]; stats: DisplayStats } {
   const hl = o.highlight && (o.highlight.nodes.size || o.highlight.edges.size) ? o.highlight : null;
+  const sel = selectActivityDisplay(dfg, { minActivityCount: o.minActivityCount ?? 1, minEdgeCount: o.minCount });
+  const shownActs = new Set(sel.visibleActivities);
   const nodes: GraphNodeSpec[] = [
     { id: START, label: 'Start', kind: 'start', dim: !!hl && !hl.nodes.has(START) },
-    ...dfg.nodes.map((n) => ({
+    ...dfg.nodes.filter((n) => shownActs.has(n.activity)).map((n) => ({
       id: nodeId(n.activity),
       label: n.activity,
       kind: 'activity' as const,
@@ -64,14 +73,12 @@ export function dfgGraph(dfg: DFG, o: DfgGraphOptions): { nodes: GraphNodeSpec[]
     })),
     { id: END, label: 'End', kind: 'end', dim: !!hl && !hl.nodes.has(END) },
   ];
-  const starts = Object.entries(dfg.starts);
-  const ends = Object.entries(dfg.ends);
-  const visibleStarts = starts.filter(([, c]) => c >= o.minCount);
-  const visibleEnds = ends.filter(([, c]) => c >= o.minCount);
-  const visible = dfg.edges.filter((e) => e.count >= o.minCount);
+  const term = visibleTerminals(dfg, sel.visibleActivities, o.minCount);
+  const visibleKeys = new Set(sel.visibleEdges.map((e) => `${e.from}\u0000${e.to}`));
+  const visible = dfg.edges.filter((e) => visibleKeys.has(`${e.from}\u0000${e.to}`));
   const flag = (id: string) => ({ dim: !!hl && !hl.edges.has(id), highlight: !!hl && hl.edges.has(id) });
   const edges: GraphEdgeSpec[] = [
-    ...visibleStarts.map(([a, c]) => ({ id: startEdgeId(a), source: START, target: nodeId(a), count: c, terminal: true, ...flag(startEdgeId(a)) })),
+    ...term.starts.map(([a, c]) => ({ id: startEdgeId(a), source: START, target: nodeId(a), count: c, terminal: true, ...flag(startEdgeId(a)) })),
     ...visible.map((e) => {
       const id = edgeId(e.from, e.to);
       return {
@@ -85,12 +92,19 @@ export function dfgGraph(dfg: DFG, o: DfgGraphOptions): { nodes: GraphNodeSpec[]
         ...flag(id),
       };
     }),
-    ...visibleEnds.map(([a, c]) => ({ id: endEdgeId(a), source: nodeId(a), target: END, count: c, terminal: true, ...flag(endEdgeId(a)) })),
+    ...term.ends.map(([a, c]) => ({ id: endEdgeId(a), source: nodeId(a), target: END, count: c, terminal: true, ...flag(endEdgeId(a)) })),
   ];
   return {
     nodes,
     edges,
-    stats: { shownEdges: visible.length, totalEdges: dfg.edges.length, shownTerminal: visibleStarts.length + visibleEnds.length, totalTerminal: starts.length + ends.length },
+    stats: {
+      shownEdges: visible.length,
+      totalEdges: dfg.edges.length,
+      shownTerminal: term.starts.length + term.ends.length,
+      totalTerminal: term.total,
+      hiddenActivities: sel.hiddenActivityCount,
+      totalActivities: dfg.nodes.length,
+    },
   };
 }
 
@@ -197,7 +211,8 @@ export function handoffGraph(ra: ResourceAnalysis, focus: ReadonlySet<string>, m
     const id = hEdge(h.from, h.to);
     return { id, source: rNode(h.from), target: rNode(h.to), count: h.count, dim: !!hl && !hl.edges.has(id), highlight: !!hl && hl.edges.has(id) };
   });
-  return { nodes, edges, stats: { shownEdges: edgesShown.length, totalEdges: ra.handoffs.length, shownTerminal: 0, totalTerminal: 0, hiddenNodes: ra.resources.length - nodes.length } };
+  const stats: DisplayStats = { shownEdges: edgesShown.length, totalEdges: ra.handoffs.length, shownTerminal: 0, totalTerminal: 0, hiddenNodes: ra.resources.length - nodes.length };
+  return { nodes, edges, stats };
 }
 
 /** Display threshold that keeps roughly the `keep` most frequent hand-over pairs (presentation only). */

@@ -3,6 +3,7 @@
  * improvement design: lever, problem, scope, measurable target, rationale and
  * assumptions. Suggestions are rule-based templates (no AI is involved).
  */
+import { LifecycleTrail } from '../components/LifecycleTrail';
 import { useEffect, useMemo, useState } from 'react';
 import type { Finding, Target } from '../contracts';
 import { hasCapability } from '../adapters/engineAdapter';
@@ -526,6 +527,7 @@ function DesignEditor({ design, navigate }: { design: DesignRecord; navigate: (p
         <Button variant="secondary" icon="save" disabled={saveDisabled} onClick={save}>
           {dirty ? 'Save design' : 'Saved'}
         </Button>
+        <Button onClick={() => { if (dirty) save(); dispatch({ type: 'SET_VIEW', view: { modelTab: 'draft' } }); navigate('model'); }} icon="pen" disabled={!draft.lever} title={draft.lever ? 'Choose model changes for this lever, check them with the planner, preview and accept.' : 'Pick a lever first.'}>Generate To-be draft</Button>
         <Button onClick={() => { if (dirty) save(); navigate('model'); }} icon="shapes">Draw To-be model</Button>
         {evaluation === 'quantitative' ? (
           <Button variant="primary" iconRight="arrowRight" onClick={() => { if (dirty) save(); navigate('refine'); }}>Evaluate scenario</Button>
@@ -533,6 +535,7 @@ function DesignEditor({ design, navigate }: { design: DesignRecord; navigate: (p
           <Button variant="primary" iconRight="arrowRight" onClick={() => { if (dirty) save(); navigate('implementation'); }}>Assess and plan rollout</Button>
         )}
       </div>
+      {ws?.designs.some((d) => d.id === design.id) && <LifecycleTrail design={design} navigate={navigate} />}
     </div>
   );
 }

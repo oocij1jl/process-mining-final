@@ -14,6 +14,7 @@ import { cx } from '../../components/ui';
 import { roleLabel } from './graphs';
 import { Icon } from '../../components/icons';
 import type { GapType } from './graphs';
+import { rankedMeasurements, type PerfStat } from './perfInterp';
 
 /** Festival rework KPIs (engine definitions) per process. */
 const FESTIVAL_REWORK_KPI: Record<string, string> = {
@@ -39,6 +40,7 @@ export function ModeSummary({
   question,
   guide,
   perfMetric,
+  perfStat = 'meanMin',
   reworkView,
   handoverView,
   onPickEdge,
@@ -50,6 +52,7 @@ export function ModeSummary({
   question: string;
   guide: { label: string; text: string };
   perfMetric: GapType;
+  perfStat?: PerfStat;
   reworkView: ReworkView;
   handoverView: HandoverView;
   onPickEdge: (from: string, to: string) => void;
@@ -57,7 +60,8 @@ export function ModeSummary({
   onPickRoleHandoff: (from: string, to: string) => void;
   onPickVariant: (id: string) => void;
 }) {
-  const { dfg, performance, variants, activityEvidence, resources, kpis, selectedTraces } = useAnalysis();
+  const { dfg, performance, variants, activityEvidence, resources, kpis, selectedTraces, performanceInterpretation } = useAnalysis();
+  const interp = performanceInterpretation?.status === 'ok' ? performanceInterpretation.data : null;
   const { state } = useStore();
   const festival = !!state.dataset?.festival;
   const processKey = state.view.processKey ?? '';
@@ -78,6 +82,36 @@ export function ModeSummary({
         )}
       </>
     );
+  } else if (mode === 'performance' && interp) {
+    // Engine ranking (V04 §3.2): eligible measurements only, sufficient support first, by mean.
+    const top = rankedMeasurements(interp, perfMetric).slice(0, 3);
+    const service = rankedMeasurements(interp, 'service')[0];
+    const spans = interp.measurements.filter((m) => m.metricType === perfMetric && m.investigation.reason === 'normal_performance_span' && m.statistics.n > 0);
+    result = (
+      <>
+        {top.length ? (
+          <>
+            <span>Longest average {perfMetric === 'matched_gap' ? 'waits before the next start' : 'times between steps'}: </span>
+            {top.map((m, i) => (
+              <span key={m.id}>
+                {i > 0 && <span> · </span>}
+                <Link onClick={() => onPickEdge(m.from, m.to!)}>{m.from} → {m.to}</Link> <b>{fmtMinutes(m.statistics.meanMin)}</b>{' '}
+                <span className="text-slate-500">(n={m.statistics.n}{m.support === 'low' ? ', low support' : ''})</span>
+              </span>
+            ))}
+            <span>. Places to investigate, not proven causes.</span>
+          </>
+        ) : (
+          <span>No eligible transition for this time measure in the current scope.</span>
+        )}
+        {service && (
+          <span className="text-slate-600"> Service time to review: {service.from} <b>{fmtMinutes(service.statistics.meanMin)}</b> (n={service.statistics.n}).</span>
+        )}
+        {spans.length > 0 && (
+          <span className="text-slate-500"> {spans.map((m) => `${m.from} → ${m.to}`).join(', ')} is the recorded performance itself: neutral colour, not ranked.</span>
+        )}
+      </>
+    );
   } else if (mode === 'performance' && performance?.status === 'ok' && dfg?.status === 'ok') {
     const onMap = new Set(dfg.data.edges.map((e) => `${e.from}\u0000${e.to}`));
     const gaps = performance.data.gaps.filter((g) => g.metricType === perfMetric && g.to !== undefined && g.from !== g.to && onMap.has(`${g.from}\u0000${g.to}`));
@@ -94,6 +128,7 @@ export function ModeSummary({
         ))}
         {!supported.length && <span> (low support)</span>}
         <span>. Places to investigate, not proven causes.</span>
+        <span className="text-slate-500"> Engine interpretation pending: this ranking still includes every transition.</span>
       </>
     ) : (
       <span>No measured transition for this time measure in the current scope.</span>
@@ -200,7 +235,7 @@ export function ModeSummary({
         <span className="font-semibold text-brand-800">{question}</span>
         {/* Keyed per view: switching views replaces the whole subtree instead of patching text nodes,
             which browser translation tools may have rewritten. */}
-        <span key={`${mode}|${perfMetric}|${reworkView}|${handoverView}`} className="min-w-0 flex-1 text-slate-700">{result}</span>
+        <span key={`${mode}|${perfMetric}|${perfStat}|${reworkView}|${handoverView}|${interp ? 'v04' : 'legacy'}`} className="min-w-0 flex-1 text-slate-700">{result}</span>
         <button
           type="button"
           onClick={toggleGuide}

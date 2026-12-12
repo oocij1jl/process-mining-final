@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { CaseFilterButton } from './CaseFilter';
 import { useAnalysis } from '../state/analysis';
 import { useStore, useWorkspace } from '../state/store';
 import type { PageId } from '../state/types';
@@ -203,7 +204,7 @@ export function ScopeBar({ onMenu, navigate }: { onMenu: () => void; navigate: (
     return () => document.removeEventListener('mousedown', onDown);
   }, [dateOpen]);
 
-  const filtered = !!(view.dateFrom || view.dateTo);
+  const filtered = !!(view.dateFrom || view.dateTo || view.caseFilter);
   return (
     <header className="relative z-30 flex min-h-[52px] shrink-0 md:sticky md:top-0 flex-wrap items-center gap-x-3 gap-y-2 border-b border-slate-200 bg-white/95 px-4 py-2 backdrop-blur md:px-6">
       <button type="button" className="-ml-1 grid h-8 w-8 place-items-center rounded-md text-slate-500 hover:bg-slate-100 lg:hidden" onClick={onMenu} aria-label="Open navigation">
@@ -256,6 +257,7 @@ export function ScopeBar({ onMenu, navigate }: { onMenu: () => void; navigate: (
                   {filtered ? 'Filtered: ' : 'All cases: '}
                   <b className="font-semibold">{selectedTraces.length.toLocaleString('en-US')}</b>
                   {filtered && <span className="text-brand-600"> of {processTraces.length.toLocaleString('en-US')}</span>}
+                  {view.caseFilter && <span className="text-brand-600"> · case filter</span>}
                 </span>
               ) : (
                 'Case scope'
@@ -280,6 +282,7 @@ export function ScopeBar({ onMenu, navigate }: { onMenu: () => void; navigate: (
               </div>
             )}
           </div>
+          <CaseFilterButton />
         </>
       )}
       <div className="ml-auto flex items-center gap-2 text-xs text-slate-500">

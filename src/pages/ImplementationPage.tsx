@@ -4,6 +4,7 @@
  * difficulty, impact) and from estimates (score, benefit, ROI) computed by the
  * engine. Rollout plans keep owners, dates and status.
  */
+import { LifecycleTrail } from '../components/LifecycleTrail';
 import { useMemo, useState, type ReactNode } from 'react';
 import type { ActivityEvidence, AutomationAssessment, BenefitInput, BenefitResult } from '../v03-contracts';
 import { callEngine, hasCapability } from '../adapters/engineAdapter';
@@ -489,6 +490,7 @@ function PlanEditor({ plan, navigate }: { plan: PlanRecord; navigate: (p: PageId
       {plan.state === 'current' && scopeStale && <Notice tone="warning" title="Created under a different scope">Read-only here; restore the original case scope to edit it.</Notice>}
       {providerMismatch && <Notice tone="warning" title={`Plan from provider “${plan.provider}”`}>Read-only and kept for export.</Notice>}
       {src.kind === 'proposal_only' && <Notice tone="info">Qualitative plan: no modeled effect is claimed.</Notice>}
+      {design && <LifecycleTrail design={design} navigate={navigate} />}
       <Card
         title={editable ? <Input value={plan.title} onChange={(e) => dispatch({ type: 'UPDATE_PLAN', id: plan.id, patch: { title: e.target.value } })} className="!py-1 font-semibold" aria-label="Plan title" /> : plan.title}
         subtitle={`Revision ${plan.revision} · created ${fmtInstant(plan.createdAt)} · updated ${fmtInstant(plan.updatedAt)}`}

@@ -11,6 +11,8 @@ import { uid, useStore, useWorkspace } from '../state/store';
 import type { BpmnRevisionRef, DesignRecord, PageId } from '../state/types';
 import { BLANK_TO_BE, BPMN_ROOT, diCoverage, parseBpmn } from '../lib/bpmn';
 import { downloadText, slug } from '../lib/files';
+import { sha256Hex } from '../lib/hash';
+import { mainProcessOf } from '../lib/bpmn';
 import { fmtInstant, fmtShare, plural } from '../lib/format';
 import { FlowGraph, type GraphSelection } from '../components/graph/FlowGraph';
 import { RequireData } from '../components/layout';
@@ -18,12 +20,19 @@ import { Icon } from '../components/icons';
 import type { BpmnModelerHandle } from '../components/BpmnModeler';
 import { Badge, Button, Card, EmptyState, EngineGate, InfoTip, Metric, Notice, PageHeader, Segmented, Select, Table, Tabs, Td, Th, Unavailable } from '../components/ui';
 import { dfgGraph } from './analysis/graphs';
+import { PlanReality } from './model/PlanReality';
+
+/** The pool with the most tasks (the operational process), as in the compare summary. */
+const mainProcess = mainProcessOf;
 
 // bpmn-js is large; load it only when a diagram is shown.
 const BpmnViewer = lazy(() => import('../components/BpmnViewer').then((m) => ({ default: m.BpmnViewer })));
+// The draft transformer (bpmn-moddle) loads only with the draft and restore tools.
+const ToBeDraftPanel = lazy(() => import('./model/ToBeDraft').then((m) => ({ default: m.ToBeDraftPanel })));
+const RevisionRestore = lazy(() => import('./model/RevisionRestore').then((m) => ({ default: m.RevisionRestore })));
 const BpmnModeler = lazy(() => import('../components/BpmnModeler').then((m) => ({ default: m.BpmnModeler })));
 
-type Tab = 'compare' | 'asis' | 'tobe' | 'mapping';
+type Tab = 'compare' | 'asis' | 'draft' | 'tobe' | 'mapping' | 'reality';
 type AssetStatus = { status: 'loading' | 'ok' | 'error'; message?: string };
 
 /** Loads BPMN files named in the Festival manifest into the in-memory store. */
@@ -69,7 +78,10 @@ function Studio({ navigate }: { navigate: (p: PageId) => void }) {
   const { state, dispatch } = useStore();
   const ws = useWorkspace();
   const { scope, dfg } = useAnalysis();
-  const [tab, setTab] = useState<Tab>('compare');
+  const [tab, setTab] = useState<Tab>(() => (state.view.modelTab === 'draft' ? 'draft' : 'compare'));
+  useEffect(() => {
+    if (state.view.modelTab) dispatch({ type: 'SET_VIEW', view: { modelTab: null } });
+  }, [state.view.modelTab, dispatch]);
   const [error, setError] = useState<string | null>(null);
   const design = ws?.designs.find((d) => d.id === ws.activeDesignId) ?? null;
   const processKey = scope?.processKey ?? '';
@@ -115,8 +127,9 @@ function Studio({ navigate }: { navigate: (p: PageId) => void }) {
   const revision = revisions.find((r) => r.docName === revPick) ?? latest;
   const toBeXml = revision ? state.bpmnDocs[revision.docName] : undefined;
 
-  const addRevision = (xml: string, note: string, base: BpmnRevisionRef | null, sourceRef: string | null) => {
+  const addRevision = async (xml: string, note: string, base: BpmnRevisionRef | null, sourceRef: string | null) => {
     if (!scope) return null;
+    const xmlHash = await sha256Hex(xml);
     const modelId = base?.modelId ?? uid('model');
     const n = base ? Math.max(...revisions.filter((r) => r.modelId === modelId).map((r) => r.revision)) + 1 : 1;
     const ref: BpmnRevisionRef = {
@@ -128,6 +141,8 @@ function Studio({ navigate }: { navigate: (p: PageId) => void }) {
       scope,
       createdAt: Date.now(),
       note,
+      parentRevision: base?.revision ?? null,
+      xmlHash,
     };
     dispatch({ type: 'ADD_BPMN_REVISION', revision: ref, xml });
     if (design) dispatch({ type: 'UPSERT_DESIGN', design: { ...design, toBeBpmnRef: ref.docName, asIsBpmnRef: design.asIsBpmnRef ?? asIsName, updatedAt: Date.now() } });
@@ -138,10 +153,11 @@ function Studio({ navigate }: { navigate: (p: PageId) => void }) {
   const startToBe = (from: 'asis' | 'blank' | 'manifest') => {
     const xml = from === 'asis' ? asIsXml : from === 'manifest' && manifestToBe ? state.bpmnDocs[manifestToBe] : BLANK_TO_BE;
     if (!xml) return;
-    addRevision(xml, from === 'asis' ? `Copy of ${asIsName}` : from === 'manifest' ? `Copy of ${manifestToBe}` : 'Blank model', null, from === 'asis' ? asIsName : from === 'manifest' ? manifestToBe ?? null : null);
+    void addRevision(xml, from === 'asis' ? `Copy of ${asIsName}` : from === 'manifest' ? `Copy of ${manifestToBe}` : 'Blank model', null, from === 'asis' ? asIsName : from === 'manifest' ? manifestToBe ?? null : null);
     setTab('tobe');
   };
 
+  const asIsProc = useMemo(() => mainProcess(asIsXml), [asIsXml]);
   const dfgSpec = useMemo(() => (dfg?.status === 'ok' ? dfgGraph(dfg.data, { minCount: 1 }) : null), [dfg]);
   const [sel, setSel] = useState<GraphSelection>(null);
 
@@ -175,8 +191,10 @@ function Studio({ navigate }: { navigate: (p: PageId) => void }) {
         tabs={[
           { id: 'compare', label: 'Compare', icon: 'compare' },
           { id: 'asis', label: 'As-is (reference)', icon: 'lock' },
+          { id: 'draft', label: 'Draft from design', icon: 'pen' },
           { id: 'tobe', label: 'To-be editor', icon: 'edit', count: revisions.length || undefined },
           { id: 'mapping', label: 'Activity mapping', icon: 'link' },
+          { id: 'reality', label: 'Plan vs reality', icon: 'compare' },
         ]}
       />
 
@@ -214,6 +232,17 @@ function Studio({ navigate }: { navigate: (p: PageId) => void }) {
         </Card>
       )}
 
+      {tab === 'draft' && (
+        <Suspense fallback={<p className="py-8 text-center text-sm text-slate-500">Loading the draft tools…</p>}>
+        <ToBeDraftPanel
+          design={design}
+          source={asIsXml && asIsName && asIsProc ? { name: asIsName, xml: asIsXml, proc: asIsProc } : null}
+          revisions={revisions}
+          onAccepted={(ref) => { setRevPick(ref.docName); setTab('tobe'); }}
+        />
+        </Suspense>
+      )}
+
       {tab === 'tobe' && (
         <ToBeEditor
           design={design}
@@ -224,10 +253,12 @@ function Studio({ navigate }: { navigate: (p: PageId) => void }) {
           manifestToBe={manifestToBe && state.bpmnDocs[manifestToBe] ? manifestToBe : undefined}
           onStart={startToBe}
           onPick={setRevPick}
-          onSave={(xml, note) => addRevision(xml, note, revision, revision?.sourceRef ?? null)}
-          onImport={(xml, name) => addRevision(xml, `Imported from ${name}`, revision, revision?.sourceRef ?? null)}
+          onSave={(xml, note) => void addRevision(xml, note, revision, revision?.sourceRef ?? null)}
+          onImport={(xml, name) => void addRevision(xml, `Imported from ${name}`, revision, revision?.sourceRef ?? null)}
         />
       )}
+
+      {tab === 'reality' && <PlanReality proc={asIsProc} modelName={asIsName} onOpenMapping={() => setTab('mapping')} />}
 
       {tab === 'mapping' && <Mapping asIsName={asIsName} asIsXml={asIsXml} revision={revision} toBeXml={toBeXml} />}
     </div>
@@ -496,7 +527,8 @@ function ToBeEditor({
         </>
       ) : (
         <Notice tone="warning" title="This revision’s XML is not loaded in this browser session">
-          Models are not stored in the browser by default. Re-import the file you exported for r{revision?.revision} with “Re-import edited file”, or start a new copy.
+          Models are not stored in the browser by default. Restore it below, re-import the file you exported for r{revision?.revision} with “Re-import edited file”, or start a new copy.
+          {revision && <Suspense fallback={null}><RevisionRestore revision={revision} /></Suspense>}
           <div className="mt-2 flex flex-wrap gap-2">
             {asIsAvailable && <Button size="sm" onClick={() => onStart('asis')}>Copy the As-is model</Button>}
             <Button size="sm" onClick={() => onStart('blank')}>Start blank</Button>

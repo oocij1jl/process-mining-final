@@ -7,7 +7,7 @@ import { Button, Notice } from './ui';
 import { readableFit, type Canvas } from '../lib/bpmnZoom';
 
 /** Read-only BPMN 2.0 viewer (bpmn-js). Renders modeled XML; never generates BPMN. */
-export function BpmnViewer({ xml, height = 460 }: { xml: string; height?: number }) {
+export function BpmnViewer({ xml, height = 460, highlight }: { xml: string; height?: number; highlight?: readonly string[] }) {
   const container = useRef<HTMLDivElement>(null);
   const viewer = useRef<NavigatedViewer | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -32,13 +32,17 @@ export function BpmnViewer({ xml, height = 460 }: { xml: string; height?: number
       .then((res) => {
         if (cancelled) return;
         setWarnings(res.warnings.length);
-        readableFit(v.get('canvas') as Canvas);
+        const canvas = v.get('canvas') as Canvas & { addMarker(id: string, cls: string): void };
+        const registry = v.get('elementRegistry') as { get(id: string): unknown };
+        for (const id of highlight ?? []) if (registry.get(id)) canvas.addMarker(id, 'pp-draft-new');
+        readableFit(canvas);
       })
       .catch((e: unknown) => !cancelled && setError(e instanceof Error ? e.message : String(e)));
     return () => {
       cancelled = true;
     };
-  }, [xml]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [xml, (highlight ?? []).join('|')]);
 
   const zoom = (factor: number | 'fit' | 'readable') => {
     const canvas = viewer.current?.get('canvas') as Canvas | undefined;

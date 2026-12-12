@@ -104,3 +104,11 @@ export function diCoverage(xml: string): { nodes: number; shapes: number } {
   const shapes = all.filter((e) => e.localName === 'BPMNShape' && ids.has(e.getAttribute('bpmnElement'))).length;
   return { nodes: ids.size, shapes };
 }
+
+/** The process with the most tasks (the main pool of a collaboration), or null when the XML cannot be parsed. */
+export function mainProcessOf(xml: string | undefined): ParsedBpmnProcess | null {
+  if (!xml) return null;
+  const parsed = parseBpmn(xml);
+  if (parsed.error) return null;
+  return [...parsed.processes].sort((a, b) => b.reference.nodes.filter((n) => n.kind === 'task').length - a.reference.nodes.filter((n) => n.kind === 'task').length)[0] ?? null;
+}

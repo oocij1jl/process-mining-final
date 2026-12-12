@@ -14,13 +14,18 @@ import { defaultGenericQueueParams, uid, useStore, useWorkspace } from '../state
 import { planFromGenericScenario, planFromScenario } from '../state/plans';
 import { QUEUE_WAIT_METRIC_ID, gateScenarioAvailable } from '../festival/adapter';
 import { OtherScopesNote } from '../components/WorkspaceHistory';
-import type { GenericQueueParams, GenericScenarioRecord, PageId, ProcessWorkspace, ScenarioParams, ScenarioRecord } from '../state/types';
+import type { DesignRecord, GenericQueueParams, GenericScenarioRecord, PageId, ProcessWorkspace, ScenarioParams, ScenarioRecord } from '../state/types';
 import { VIEWER_TIMEZONE, caseLabel, fmtInstant, fmtMinutes, fmtNumber, fmtValue, plural } from '../lib/format';
 import { kpiName } from '../lib/kpiCatalog';
 import { RequireData } from '../components/layout';
 import { ImpactMatrix, quadrant, QUADRANT_LABEL } from '../components/ImpactMatrix';
 import { Badge, Button, Card, EmptyState, EngineGate, Field, InfoTip, Input, Notice, PageHeader, Segmented, Select, Table, Td, Th, Unavailable, cx } from '../components/ui';
 import { StatusBadge } from './MonitorPage';
+import type { AudienceGateOptions } from '../v03-contracts';
+import type { AudienceGateSnapshot, DesignEvaluationSnapshot } from '../v04-contracts';
+import { bpmnIdentity, festivalGateEvaluation, genericQueueEvaluation, useDesignIdentity } from '../state/evaluations';
+import { evaluationStaleReasons, queueInputFingerprint, parameterFingerprint, STALE_TEXT } from '../lib/evaluation';
+import { ENGINE_VERSION } from '../lib/version';
 
 export function scenarioStale(s: ScenarioRecord, ws: ProcessWorkspace, scope: ReturnType<typeof useAnalysis>['scope'], provider: string) {
   if (s.paramsRevision !== ws.paramsRevision) return 'Simulation parameters changed after this run.';
@@ -187,6 +192,20 @@ function GateScenario({ navigate }: { navigate: (p: PageId) => void }) {
   const { api, provider, scope, selectedTraces, kpis, performance } = useAnalysis();
   const [lastRun, setLastRun] = useState<{ gate: EngineResult<GateInputSelection>; base?: EngineResult<QueueResult>; cand?: EngineResult<QueueResult> } | null>(null);
   const p = ws.scenarioParams;
+  // Scenario-local analysis day (V04_CONTRACT §7): chosen from the cases the global scope already
+  // selected. It never reads or writes the global date / case filter.
+  const timeZone = state.dataset?.metadata?.timezone ?? null;
+  const [day, setDay] = useState<string | null>(null);
+  const daily = hasCapability(api, 'compareAudienceGates');
+  const audienceDays = useMemo(
+    () => (timeZone && daily && hasCapability(api, 'getAudienceDays') ? callEngine(api, 'getAudienceDays', selectedTraces, timeZone) : null),
+    [api, selectedTraces, timeZone, daily],
+  );
+  const dayList = audienceDays?.status === 'ok' ? audienceDays.data.days : [];
+  useEffect(() => {
+    if (day && audienceDays?.status === 'ok' && !audienceDays.data.days.some((d) => d.date === day)) setDay(null);
+  }, [audienceDays, day]);
+  const [runError, setRunError] = useState<string | null>(null);
   const [baseline, setBaseline] = useState(p.baselineGates?.toString() ?? '');
   const [candidate, setCandidate] = useState(p.candidateGates?.toString() ?? '');
   const [sec, setSec] = useState(p.assumedServiceSec?.toString() ?? '');
@@ -206,9 +225,57 @@ function GateScenario({ navigate }: { navigate: (p: PageId) => void }) {
   if (!p.candidateGates) problems.push('candidate gates');
   if (p.serviceMode === 'assumed' && !(p.assumedServiceSec && p.assumedServiceSec > 0)) problems.push('assumed service seconds');
 
-  const run = () => {
+  const run = async () => {
     if (problems.length || !scope) return;
     const options: GateInputOptions = p.serviceMode === 'observed' ? { serviceActivity: p.serviceActivity, mode: 'observed' } : { serviceActivity: p.serviceActivity, mode: 'assumed', serviceSec: p.assumedServiceSec! };
+    setRunError(null);
+    if (daily) {
+      // One call: same arrivals and service on both sides, from the selected cases of `day`.
+      const gateOptions: AudienceGateOptions = {
+        ...(day && timeZone ? { day: { date: day, timeZone } } : {}),
+        service: options,
+        baselineGates: p.baselineGates!,
+        candidateGates: p.candidateGates!,
+        assumeOneQualifiedWorkerPerGate: true,
+      };
+      const r = callEngine(api, 'compareAudienceGates', selectedTraces, gateOptions);
+      if (r.status !== 'ok') {
+        setLastRun(null);
+        setRunError(r.message);
+        return;
+      }
+      setLastRun({ gate: { status: 'ok', data: r.data.selection } as EngineResult<GateInputSelection> });
+      const cmp = r.data.comparison;
+      if (!cmp) {
+        setRunError(`No selected case${day ? ` on ${day}` : ''} supplies valid model inputs, so nothing was modeled.`);
+        return;
+      }
+      const revision = ws.scenarios.length + 1;
+      const inputFingerprint = await queueInputFingerprint(r.data.selection.inputs);
+      const audience: AudienceGateSnapshot | undefined = timeZone
+        ? { id: uid('aud'), revision, createdAt: Date.now(), scope, provider, options: gateOptions, timeZone, inputFingerprint, result: r.data }
+        : undefined;
+      let evaluation: DesignEvaluationSnapshot | null = null;
+      if (linkedDesign && timeZone) {
+        evaluation = await festivalGateEvaluation({
+          design: linkedDesign, ws, scope, provider, scenarioRevision: revision,
+          assumptions: ['One qualified worker per gate.', 'Pooled first-come-first-served queue; same arrivals and service on both sides.'],
+          model: { kind: 'festival_gate', options: gateOptions, timeZone },
+          result: r.data,
+        });
+        dispatch({ type: 'ADD_EVALUATION_SNAPSHOT', snapshot: evaluation });
+      }
+      const toQueue = (x: typeof cmp.baseline): QueueResult => ({ count: x.count, meanWaitMin: x.meanWaitMin, p95WaitMin: x.p95WaitMin, maxWaitMin: x.maxWaitMin, finishElapsedMin: x.finishElapsedMin, throughputPerHour: x.throughputPerHour, gateCount: x.serverCount });
+      const scenario: ScenarioRecord = {
+        id: uid('scn'), revision, designId: linkedDesign?.id ?? null, scope, paramsRevision: ws.paramsRevision, params: { ...p },
+        inputCount: r.data.selection.inputs.length, eligibleCases: r.data.selection.eligibleCases, excludedCases: r.data.selection.exclusions.length,
+        baseline: toQueue(cmp.baseline), candidate: toQueue(cmp.candidate), createdAt: Date.now(), provider,
+        day: day && timeZone ? day : null, timeZone, audience, evaluationId: evaluation?.id,
+      };
+      dispatch({ type: 'ADD_SCENARIO', scenario });
+      dispatch({ type: 'TOAST', tone: 'success', message: `Scenario revision ${scenario.revision} computed${scenario.day ? ` for ${scenario.day}` : ''}.` });
+      return;
+    }
     const g = callEngine(api, 'getGateInputs', selectedTraces, options);
     if (g.status !== 'ok' || !g.data.inputs.length) return setLastRun({ gate: g });
     const base = callEngine(api, 'simulateGateQueue', g.data.inputs, p.baselineGates!);
@@ -229,13 +296,17 @@ function GateScenario({ navigate }: { navigate: (p: PageId) => void }) {
       candidate: cand.data,
       createdAt: Date.now(),
       provider,
+      day: null,
     };
     dispatch({ type: 'ADD_SCENARIO', scenario });
     dispatch({ type: 'TOAST', tone: 'success', message: `Scenario revision ${scenario.revision} computed.` });
   };
 
   const selected = ws.scenarios.find((x) => x.id === ws.selectedScenarioId) ?? null;
-  const staleReason = selected ? scenarioStale(selected, ws, scope, provider) : null;
+  const selectedDesign = selected?.designId ? ws.designs.find((d) => d.id === selected.designId) ?? null : null;
+  const evalStale = useEvaluationStale(selected?.evaluationId, selectedDesign);
+  const dayStale = selected && (selected.day ?? null) !== day ? `This run is for ${selected.day ? dayLabelOf(selected.day) : 'all selected cases'}; the scenario day is now ${day ? dayLabelOf(day) : 'all selected cases'}.` : null;
+  const staleReason = selected ? scenarioStale(selected, ws, scope, provider) ?? dayStale ?? evalStale : null;
   const apply = () => {
     if (!selected || staleReason) return;
     const existing = ws.plans.find((pl) => pl.state === 'current' && pl.source.kind === 'scenario' && pl.source.scenarioId === selected.id);
@@ -260,7 +331,7 @@ function GateScenario({ navigate }: { navigate: (p: PageId) => void }) {
     <div className="grid gap-4 xl:grid-cols-[340px_minmax(0,1fr)]">
       <Card title="Parameters" subtitle="Festival audience entry · one qualified worker per gate (assumption)">
         <div className="space-y-3">
-          <DayPicker />
+          <LocalDayPicker days={dayList.map((d) => [d.date, d.attemptCount] as [string, number])} value={day} onChange={setDay} timeZone={timeZone} daily={daily} missing={audienceDays?.status === 'ok' ? audienceDays.data.missingArrivalCaseKeys.length : 0} />
           <Field label="Service step" hint="Arrival = Join Entry Queue. Service = matched start → complete of this step.">
             <Select value={p.serviceActivity} onChange={(e) => update({ serviceActivity: e.target.value })}>
               {[...new Set([p.serviceActivity, ...serviceActivities])].map((a) => <option key={a}>{a}</option>)}
@@ -302,7 +373,8 @@ function GateScenario({ navigate }: { navigate: (p: PageId) => void }) {
             )}
           </Field>
           {problems.length > 0 && <Notice tone="warning">Set {problems.join(', ')} to run.</Notice>}
-          <Button variant="primary" className="w-full" icon="play" disabled={problems.length > 0} onClick={run}>Run baseline + candidate</Button>
+          <Button variant="primary" className="w-full" icon="play" disabled={problems.length > 0} onClick={() => void run()}>Run baseline + candidate{day ? ` · ${dayLabelOf(day)}` : ''}</Button>
+          {runError && <Notice tone="warning">{runError}</Notice>}
           {lastRun && <GateRunMessages run={lastRun} />}
           {observedWait && (
             <div className="rounded-lg bg-slate-50 px-3 py-2 text-xs text-slate-600">
@@ -318,7 +390,14 @@ function GateScenario({ navigate }: { navigate: (p: PageId) => void }) {
             subtitle={`Modeled · ${plural(selected.inputCount, 'entrant')} · ${selected.excludedCases} excluded · computed ${fmtInstant(selected.createdAt)}`}
             actions={<Button variant="primary" iconRight="arrowRight" disabled={!!staleReason} title={staleReason ?? undefined} onClick={apply}>Send to rollout plan</Button>}
           >
-            {staleReason && <Notice tone="warning" title="Out of date — run again to use it" className="mb-3">{staleReason}</Notice>}
+            {staleReason && (
+              <Notice tone="warning" title="Out of date — kept as history; run again to use it" className="mb-3">
+                {staleReason}
+                {dayStale && selected.day !== undefined && (
+                  <button type="button" className="ml-2 font-medium text-brand-700 hover:underline" onClick={() => setDay(selected.day ?? null)}>Switch the scenario day back</button>
+                )}
+              </Notice>
+            )}
             <ComparisonView
               b={{ ...selected.baseline, servers: selected.baseline.gateCount }}
               c={{ ...selected.candidate, servers: selected.candidate.gateCount }}
@@ -336,10 +415,10 @@ function GateScenario({ navigate }: { navigate: (p: PageId) => void }) {
             id: s.id,
             rev: s.revision,
             created: s.createdAt,
-            change: `${s.baseline.gateCount} → ${s.candidate.gateCount} gates`,
+            change: `${s.baseline.gateCount} → ${s.candidate.gateCount} gates${s.day ? ` · ${dayLabelOf(s.day)}` : ''}`,
             service: s.params.serviceMode === 'observed' ? 'from log' : `${s.params.assumedServiceSec} s`,
             n: s.inputCount,
-            stale: scenarioStale(s, ws, scope, provider),
+            stale: scenarioStale(s, ws, scope, provider) ?? ((s.day ?? null) !== day ? 'other scenario day' : null),
             selected: s.id === ws.selectedScenarioId,
           }))}
           onSelect={(id) => dispatch({ type: 'SELECT_SCENARIO', id })}
@@ -442,65 +521,80 @@ function DayComparison({ params: p }: { params: ScenarioParams }) {
   );
 }
 
-const dayKey = new Intl.DateTimeFormat('en-CA', { year: 'numeric', month: '2-digit', day: '2-digit' });
 const dayLabel = new Intl.DateTimeFormat('en-GB', { weekday: 'short', day: '2-digit', month: 'short' });
 
-/** Recording days of the selected process, by case start in the viewer timezone. */
-function useCaseDays() {
-  const { processTraces } = useAnalysis();
-  return useMemo(() => {
-    const by = new Map<string, number>();
-    for (const t of processTraces) {
-      const ms = t.events[0]?.timestampMs;
-      if (ms === undefined) continue;
-      const k = dayKey.format(new Date(ms));
-      by.set(k, (by.get(k) ?? 0) + 1);
-    }
-    return [...by.entries()].sort(([a], [b]) => a.localeCompare(b));
-  }, [processTraces]);
-}
+const dayLabelOf = (d: string) => dayLabel.format(new Date(`${d}T12:00`));
 
 /**
- * Analysis day = the shared case-start filter (scope bar) set to one local
- * calendar day. Each day is its own scope, so its scenarios are kept apart.
+ * Scenario-local analysis day (V04_CONTRACT §7). Days come from the engine's
+ * getAudienceDays over the cases the global scope already selected, in the
+ * dataset's own timezone. Choosing a day never changes the global filter.
  */
-function DayPicker() {
-  const { state, dispatch } = useStore();
-  const days = useCaseDays();
-  if (days.length < 2) return null;
-  const { dateFrom, dateTo } = state.view;
-  const current = days.find(([d]) => dateFrom === `${d}T00:00` && dateTo === `${d}T23:59:59`)?.[0] ?? (!dateFrom && !dateTo ? 'all' : 'custom');
-  const set = (d: string) => dispatch({ type: 'SET_VIEW', view: d === 'all' ? { dateFrom: '', dateTo: '' } : { dateFrom: `${d}T00:00`, dateTo: `${d}T23:59:59` } });
+function LocalDayPicker({ days, value, onChange, timeZone, daily, missing }: { days: [string, number][]; value: string | null; onChange: (d: string | null) => void; timeZone: string | null; daily: boolean; missing: number }) {
+  if (!daily) {
+    return <p className="text-[11.5px] text-slate-500">Per-day modeling needs compareAudienceGates, which this engine build does not provide. Runs use all selected cases.</p>;
+  }
+  if (!timeZone) {
+    return <Notice tone="warning">The dataset has no IANA timezone, so per-day modeling is unavailable (the browser timezone is not assumed). Runs use all selected cases.</Notice>;
+  }
+  if (!days.length) return null;
+  const btn = (on: boolean) => cx('rounded-lg border px-2.5 py-1 text-[12.5px]', on ? 'border-brand-500 bg-brand-50 font-semibold text-brand-800' : 'border-slate-200 text-slate-600 hover:border-slate-300');
   return (
-    <Field label="Analysis day" hint="Queues are modeled per day; the night between days is not a queue. This sets the case filter in the top bar, so Analysis and Monitor show the same day. To see all days side by side without changing the filter, use “Compare festival days”.">
-      <div className="flex flex-wrap gap-1">
+    <Field label="Scenario day" hint={`Arrival day in ${timeZone}, from the cases already selected in the top bar. Only this scenario uses it; the global filter, Analysis and Monitor are not changed. The night between days is not modeled as a queue.`}>
+      <div className="flex flex-wrap gap-1" role="group" aria-label="Scenario day">
         {days.map(([d, n]) => (
-          <button key={d} type="button" aria-pressed={current === d} onClick={() => set(d)} className={cx('rounded-lg border px-2.5 py-1 text-[12.5px]', current === d ? 'border-brand-500 bg-brand-50 font-semibold text-brand-800' : 'border-slate-200 text-slate-600 hover:border-slate-300')}>
-            {dayLabel.format(new Date(`${d}T12:00`))} <span className="text-slate-400 tabular">({n})</span>
+          <button key={d} type="button" aria-pressed={value === d} onClick={() => onChange(d)} className={btn(value === d)}>
+            {dayLabelOf(d)} <span className="text-slate-400 tabular">({n})</span>
           </button>
         ))}
-        <button type="button" aria-pressed={current === 'all'} onClick={() => set('all')} className={cx('rounded-lg border px-2.5 py-1 text-[12.5px]', current === 'all' ? 'border-brand-500 bg-brand-50 font-semibold text-brand-800' : 'border-slate-200 text-slate-600 hover:border-slate-300')}>
-          All days
-        </button>
+        <button type="button" aria-pressed={value === null} onClick={() => onChange(null)} className={btn(value === null)}>All selected cases</button>
       </div>
-      {current === 'custom' && <p className="mt-1 text-[11px] text-amber-700">A custom case-start filter is active.</p>}
+      {missing > 0 && <p className="mt-1 text-[11px] text-slate-500">{plural(missing, 'case')} without a queue arrival have no day.</p>}
     </Field>
   );
+}
+
+/** Stale reasons of a stored design evaluation (derived, never stored). */
+function useEvaluationStale(evaluationId: string | undefined, design: DesignRecord | null): string | null {
+  const ws = useWorkspace();
+  const { scope, provider } = useAnalysis();
+  const current = useDesignIdentity(design);
+  const snap = evaluationId ? (ws?.evaluationSnapshots ?? []).find((e) => e.id === evaluationId) : undefined;
+  const [params, setParams] = useState<string | null>(null);
+  useEffect(() => {
+    let cancelled = false;
+    if (!snap) return;
+    // Parameters are re-derived from the binding's own model with the current design's target.
+    const target = design?.targetMetricId ? ws?.targets.find((t) => t.metricId === design.targetMetricId) ?? null : null;
+    void parameterFingerprint({ model: snap.binding.model, assumptions: snap.binding.assumptions, target, benefitInput: snap.binding.benefitInput }).then((h) => !cancelled && setParams(h));
+    return () => {
+      cancelled = true;
+    };
+  }, [snap, design, ws?.targets]);
+  if (!snap || !ws || !current) return null;
+  const reasons = evaluationStaleReasons(snap, {
+    scope, provider, design: current, bpmn: design ? bpmnIdentity(design, ws) : null, parameterFingerprint: params, inputFingerprint: null, engineVersion: ENGINE_VERSION,
+  });
+  return reasons.length ? reasons.map((r) => STALE_TEXT[r]).join(' ') : null;
 }
 
 /** What was analysed, and the observed value next to the modeled ones (kept apart). */
 function GateContext({ scenario }: { scenario: ScenarioRecord }) {
   const { state } = useStore();
   const { kpis, selectedTraces } = useAnalysis();
-  const days = useCaseDays();
   const { dateFrom, dateTo } = state.view;
-  const day = days.find(([d]) => dateFrom === `${d}T00:00` && dateTo === `${d}T23:59:59`)?.[0];
+  const day = scenario.day ?? null;
   const observed = kpis?.status === 'ok' ? kpis.data.find((m) => m.id === QUEUE_WAIT_METRIC_ID) : undefined;
   return (
     <div className="flex flex-wrap items-center gap-x-4 gap-y-1 rounded-lg border border-slate-200 bg-slate-50/70 px-3 py-2 text-[12.5px] text-slate-700">
-      <span><span className="text-slate-500">Analysis date:</span> <b>{day ? dayLabel.format(new Date(`${day}T12:00`)) : dateFrom || dateTo ? 'custom case-start filter' : 'all recorded days'}</b></span>
+      <span><span className="text-slate-500">Scenario day:</span> <b>{day ? `${dayLabelOf(day)} (${scenario.timeZone})` : 'all selected cases'}</b>{dateFrom || dateTo ? <span className="text-slate-500"> · global case-start filter active</span> : null}</span>
       <span><span className="text-slate-500">Cases in scope:</span> <b className="tabular">{selectedTraces.length}</b> · simulated <b className="tabular">{scenario.inputCount}</b>{scenario.excludedCases ? ` (${scenario.excludedCases} excluded)` : ''}</span>
-      {observed && (
+      {scenario.audience ? (
+        <span className="inline-flex items-center gap-1.5">
+          <Badge tone="green">observed</Badge> mean wait {day ? 'that day' : ''} <b className="tabular">{scenario.audience.result.observedWait.meanWaitMin == null ? 'N/A' : fmtMinutes(scenario.audience.result.observedWait.meanWaitMin)}</b> (n = {scenario.audience.result.observedWait.n})
+          <InfoTip>{scenario.audience.result.observedWait.definition} The modeled wait below covers only the pooled FCFS queue, so the two are not directly equal.</InfoTip>
+        </span>
+      ) : observed && (
         <span className="inline-flex items-center gap-1.5">
           <Badge tone="green">observed</Badge> {kpiName(observed.id)} <b className="tabular">{fmtValue(observed.value, observed.unit)}</b>
           <InfoTip>Measured in the log from Join Entry Queue to the first Ticket Verification start, including walking time to a lane. The modeled wait below covers only the pooled FCFS queue, so the two are not directly equal.</InfoTip>
@@ -590,25 +684,43 @@ function GenericScenario({ navigate }: { navigate: (p: PageId) => void }) {
   if (!p.candidateServers) problems.push('candidate servers');
   if (!(p.serviceMultiplier > 0)) problems.push('service time factor');
 
-  const go = () => {
+  const go = async () => {
     if (problems.length || !scope) return;
-    const sel = callEngine(api, 'extractQueueInputs', selectedTraces, {
+    const input = {
       arrival: { activity: p.arrivalActivity, ...(p.arrivalLifecycle ? { lifecycle: p.arrivalLifecycle } : {}) },
-      service: p.serviceMode === 'observed' ? { mode: 'observed', activity: p.serviceActivity } : { mode: 'assumed', serviceSec: p.assumedServiceSec! },
-    });
+      service: p.serviceMode === 'observed' ? { mode: 'observed' as const, activity: p.serviceActivity } : { mode: 'assumed' as const, serviceSec: p.assumedServiceSec! },
+    };
+    const sel = callEngine(api, 'extractQueueInputs', selectedTraces, input);
     if (sel.status !== 'ok' || !sel.data.inputs.length) return setRun({ sel });
-    const cmp = callEngine(api, 'compareQueues', sel.data.inputs, {
+    const comparisonOptions = {
       baselineServers: p.baselineServers!,
       candidateServers: p.candidateServers!,
       candidateServiceMultiplier: p.serviceMultiplier,
       assumeOneQualifiedWorkerPerServer: p.assumeOneWorkerPerServer,
-    });
+    };
+    const cmp = callEngine(api, 'compareQueues', sel.data.inputs, comparisonOptions);
     setRun({ sel, cmp });
     if (cmp.status !== 'ok') return;
+    const revision = (ws.genericScenarios?.length ?? 0) + 1;
+    let evaluationId: string | undefined;
+    if (design) {
+      const evaluation = await genericQueueEvaluation({
+        design, ws, scope, provider, scenarioRevision: revision,
+        assumptions: [
+          p.assumeOneWorkerPerServer ? 'One qualified worker per server.' : 'Servers are not tied to workers.',
+          `Candidate service time × ${p.serviceMultiplier} (your assumption, not an engine estimate).`,
+        ],
+        model: { kind: 'generic_queue', input, comparison: comparisonOptions },
+        selection: sel.data,
+        result: cmp.data,
+      });
+      dispatch({ type: 'ADD_EVALUATION_SNAPSHOT', snapshot: evaluation });
+      evaluationId = evaluation.id;
+    }
     const record: GenericScenarioRecord = {
       id: uid('gq'),
       kind: 'generic_queue',
-      revision: (ws.genericScenarios?.length ?? 0) + 1,
+      revision,
       designId: design?.id ?? null,
       scope,
       provider,
@@ -619,6 +731,7 @@ function GenericScenario({ navigate }: { navigate: (p: PageId) => void }) {
       exclusions: sel.data.exclusions,
       comparison: cmp.data,
       createdAt: Date.now(),
+      evaluationId,
     };
     dispatch({ type: 'ADD_GENERIC_SCENARIO', scenario: record });
     setPick(record.id);
@@ -628,7 +741,9 @@ function GenericScenario({ navigate }: { navigate: (p: PageId) => void }) {
   const list = ws.genericScenarios ?? [];
   const [pick, setPick] = useState<string | null>(null);
   const selected = list.find((s) => s.id === pick) ?? list.at(-1) ?? null;
-  const stale = selected ? genericStale(selected, ws, scope, provider) : null;
+  const genericDesign = selected?.designId ? ws.designs.find((d) => d.id === selected.designId) ?? null : null;
+  const genericEvalStale = useEvaluationStale(selected?.evaluationId, genericDesign);
+  const stale = selected ? genericStale(selected, ws, scope, provider) ?? genericEvalStale : null;
   const apply = () => {
     if (!selected || stale) return;
     const existing = ws.plans.find((pl) => pl.state === 'current' && pl.source.kind === 'generic_scenario' && pl.source.scenarioId === selected.id);
@@ -694,7 +809,7 @@ function GenericScenario({ navigate }: { navigate: (p: PageId) => void }) {
             Assume one qualified worker per server (enables a staffing change)
           </label>
           {problems.length > 0 && <Notice tone="warning">Set {problems.join(', ')} to run.</Notice>}
-          <Button variant="primary" className="w-full" icon="play" disabled={problems.length > 0} onClick={go}>Run baseline + candidate</Button>
+          <Button variant="primary" className="w-full" icon="play" disabled={problems.length > 0} onClick={() => void go()}>Run baseline + candidate</Button>
           {run && (
             <EngineGate result={run.sel}>
               {(s) => (

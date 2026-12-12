@@ -78,3 +78,17 @@ body {
 .pp-pulse {
   animation: pp-pulse 1.6s ease-in-out infinite;
 }
+
+/* Replay tokens: a gentle pulse marks cases inside a recorded activity interval. */
+@keyframes pp-token-pulse {
+  0%, 100% { transform: scale(1); opacity: 1; }
+  50% { transform: scale(1.35); opacity: 0.7; }
+}
+.pp-token-active { animation: pp-token-pulse 1.4s ease-in-out infinite; }
+@media (prefers-reduced-motion: reduce) {
+  .pp-token-active { animation: none; }
+}
+
+/* To-be draft preview: elements created or changed by accepted operations. */
+.pp-draft-new .djs-visual > :nth-child(1) { stroke: #16a34a !important; stroke-width: 3px !important; fill: #dcfce7 !important; }
+.pp-draft-new.djs-connection .djs-visual > path { stroke: #16a34a !important; }
