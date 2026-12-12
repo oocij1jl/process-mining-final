@@ -1,4 +1,5 @@
 import type { CaseThroughputOptions, HandoffActivityPair, RoleHandoffAnalysis, TransitionPerformanceCoverage } from './v03-contracts';
+import type { DurationStatistics, MetricEvidence, PerformanceInterpretation } from './v04-contracts';
 
 export type ProcessKey = string;
 export type CaseKey = string;
@@ -135,6 +136,8 @@ export interface Metric {
   problemCaseKeys?: { min: CaseKey[] | null; max: CaseKey[] | null };
   /** v0.3 identity of a configured metric definition. */
   definitionKey?: string;
+  /** v0.4 additive case evidence; absent on legacy providers/records. */
+  evidence?: MetricEvidence;
 }
 
 export interface Edge {
@@ -176,6 +179,8 @@ export interface GapSummary {
   meanMin: number;
   n: number;
   caseKeys: CaseKey[];
+  /** v0.4 statistics from this metric's actual observations, not means of means. */
+  statistics?: DurationStatistics;
 }
 
 export interface PerformanceAnalysis {
@@ -224,6 +229,8 @@ export interface FindingAnalysis {
   performance: PerformanceAnalysis;
   resources: ResourceAnalysis;
   metrics: readonly Metric[];
+  /** v0.4 explicit domain interpretation; legacy calls keep their existing policy. */
+  performanceInterpretation?: PerformanceInterpretation;
   rework?: {
     explicitActivities: readonly string[];
     repeatedActivities: readonly string[];
